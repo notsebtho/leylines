@@ -35,9 +35,9 @@ interface Props {
   onRouteAnchors?: (anchors: Map<string, Pt>) => void;
 }
 
-const COLLAPSE_ZOOM = 0.48;
+const COLLAPSE_ZOOM = 0.42;
 const LOCAL_HUB_HOPS = 3;
-const LOCAL_EXIT_HOPS = 2;
+const LOCAL_EXIT_HOPS = 3;
 
 const WORLD_FILL: Record<string, string> = {
   blue: '#5b82b0',
@@ -175,10 +175,10 @@ export function RoadGraph({
       .filter((h) => (hops.get(h) ?? 99) <= LOCAL_HUB_HOPS && layout.pos.has(h))
       .map((h) => layout.pos.get(h)!);
     if (localHubPts.length >= 2) {
-      // Ensure default zoom starts below COLLAPSE_ZOOM (0.48) so zoomed-out "Name +N" collapse is active
-      const minW = px.w / 0.34;
-      const minH = px.h / 0.34;
-      framePoints(localHubPts, 420, minW, minH);
+      // Ensure default zoom starts below COLLAPSE_ZOOM (0.42) so zoomed-out "Name +N" collapse is active
+      const minW = px.w / 0.28;
+      const minH = px.h / 0.28;
+      framePoints(localHubPts, 480, minW, minH);
     } else {
       fitAll();
     }
@@ -194,7 +194,7 @@ export function RoadGraph({
     const parentHub = layout.exitParent.get(focus.id) ?? (graph.roles.get(focus.id) === 'hub' ? focus.id : null);
     if (parentHub) setExpandedHubs((prev) => (prev.has(parentHub) ? prev : new Set(prev).add(parentHub)));
     setView((v) => {
-      const targetW = Math.min(v.w, px.w / 0.62);
+      const targetW = Math.min(v.w, px.w / 0.56);
       const targetH = (targetW / Math.max(1, px.w)) * px.h;
       return { x: p.x - targetW / 2, y: p.y - targetH / 2, w: targetW, h: targetH };
     });
@@ -347,12 +347,8 @@ export function RoadGraph({
         routeNodeIds.has(id);
       const maxHops = role === 'hub' ? LOCAL_HUB_HOPS : LOCAL_EXIT_HOPS;
       const local = isSmallGraph || hop <= maxHops || isHighlight;
-      let radiusPx: number;
-      if (role === 'hub') {
-        radiusPx = id === selected?.id ? 10 : local ? 8 : 5;
-      } else {
-        radiusPx = id === selected?.id ? 6.5 : local ? 4.8 : 3.2;
-      }
+      // Exits share the exact same footprint/size as hubs (circle vs square distinguishes them)
+      const radiusPx = id === selected?.id ? 10 : local ? 8 : 5;
       map.set(id, { role, hop, local, radiusPx, dimmed: !local });
     }
     return map;
@@ -401,7 +397,7 @@ export function RoadGraph({
         sx: sp.x,
         sy: sp.y,
         nodeRadiusPx: meta.radiusPx,
-        fontSizePx: meta.role === 'hub' ? (id === selected?.id ? 13 : 12) : 11,
+        fontSizePx: id === selected?.id ? 13 : 12,
         incidentAngles: incidentByNode.get(id) ?? [],
         preferredAngle,
       };
@@ -696,19 +692,19 @@ export function RoadGraph({
                   <>
                     {(isSelected || isHighlighted || isOnRoute) && (
                       <circle
-                        r={rMap * 1.8}
+                        r={rMap * 1.48}
                         fill="none"
-                        stroke={isOnRoute ? '#f5d478' : '#f8fafc'}
-                        strokeWidth={1.8}
+                        stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
+                        strokeWidth={2}
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
                     <circle
                       r={rMap}
                       fill={WORLD_FILL[z.color] ?? '#94a3b8'}
-                      fillOpacity={meta.dimmed ? 0.34 : 0.95}
-                      stroke="#14161a"
-                      strokeWidth={1.4}
+                      fillOpacity={meta.dimmed ? 0.32 : 0.96}
+                      stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
+                      strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
                       vectorEffect="non-scaling-stroke"
                     />
                   </>

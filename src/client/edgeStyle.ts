@@ -31,7 +31,7 @@ export function getEdgeVisual(
 ): EdgeVisual {
   const minutesLeft = (conn.expiresAt - now) / 60_000;
   const baseColor = conn.size === 20 ? COLOR_20 : COLOR_7;
-  const baseWidth = opts.isHubEdge ? 3.1 : 2.1;
+  const baseWidth = 3.0;
 
   if (minutesLeft <= 0) {
     return {
@@ -48,7 +48,7 @@ export function getEdgeVisual(
   if (minutesLeft < WARN_MINUTES) {
     // t = 0 at expiry, 1 at 2h
     const t = Math.max(0, Math.min(1, minutesLeft / WARN_MINUTES));
-    const widthPx = (opts.isHubEdge ? 1.7 : 1.3) + t * (baseWidth - (opts.isHubEdge ? 1.7 : 1.3));
+    const widthPx = 1.7 + t * (baseWidth - 1.7);
     const rawOpacity = 0.42 + t * 0.46;
     return {
       stroke: COLOR_WARN,

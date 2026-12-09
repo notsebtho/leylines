@@ -123,8 +123,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
   stroke-linejoin: round;
   stroke-linecap: round;
 }
-.node-label.hub { fill: #f3f6fb; font-weight: 600; }
-.node-label.exit { fill: #cbd5e1; font-weight: 500; }
+.node-label.hub, .node-label.exit { fill: #f3f6fb; font-weight: 600; }
 .node-label.sel { fill: #ffffff; font-weight: 700; }
 
 .empty-overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; padding: 24px; text-align: center; }
@@ -229,8 +228,8 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .lg { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
 .lg.s7 { background: var(--s7); } .lg.s20 { background: var(--s20); }
 .lg.warn-lg { background: linear-gradient(90deg, var(--warn), transparent); }
-.sq.hub-sq { width: 9px; height: 9px; background: #d8e0ec; border-radius: 2px; display: inline-block; }
-.dot.exit-dot { width: 7px; height: 7px; background: #5b82b0; }
+.sq.hub-sq { width: 10px; height: 10px; background: #d8e0ec; border-radius: 2px; display: inline-block; }
+.dot.exit-dot { width: 10px; height: 10px; background: #5b82b0; border-radius: 50%; display: inline-block; }
 
 /* Phones / narrow viewports */
 @media (max-width: 900px) {

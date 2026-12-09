@@ -196,7 +196,7 @@ function exitSlots(c: LabelCandidate, boxW: number, boxH: number, haloX: number)
   // left-aligned ('start') on the right side, right-aligned ('end') on the left side.
   // Collisions resolved ONLY by small nudges or flipping side — never floating away from the dot.
   const r = c.nodeRadiusPx;
-  const gap = r + 7; // ~11–12px center-to-text, ~7–8px edge-to-text
+  const gap = r + 8; // directly beyond the full-size circle border (~8px gap)
   const ang = c.preferredAngle ?? -Math.PI / 2;
   const ca = Math.cos(ang);
   const sa = Math.sin(ang);
@@ -305,7 +305,7 @@ export function placeLabels(
   for (const c of candidates) {
     if (c.sx < -40 || c.sy < -40 || c.sx > viewport.w + 40 || c.sy > viewport.h + 40) continue;
 
-    const textW = measureTextWidth(c.text, c.fontSizePx, c.kind === 'hub');
+    const textW = measureTextWidth(c.text, c.fontSizePx, true);
     const boxW = textW + haloX * 2;
     const boxH = Math.ceil(c.fontSizePx * 1.2) + haloY * 2;
 

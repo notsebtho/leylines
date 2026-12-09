@@ -7,7 +7,7 @@ import { openDb } from '../server/db';
 import { computeReachableFromHome, DEFAULT_HOME_ID } from '../shared/reachability';
 import { zones } from '../shared/zones';
 import type { Connection } from '../shared/types';
-import { buildRoadGraph, emptyRoadLayout, moveRoadNode, SPOKE_BASE_RADIUS, updateRoadLayout } from './roadLayout';
+import { buildRoadGraph, emptyRoadLayout, HUB_SPACING, moveRoadNode, segCrosses, SPOKE_BASE_RADIUS, updateRoadLayout } from './roadLayout';
 import { placeLabels, rectsOverlap, segmentIntersectsRect, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 
 const roads = zones.filter((z) => z.kind === 'road');
@@ -58,7 +58,8 @@ describe('incremental frozen road layout', () => {
     expect(s2.pos.has(worlds[4].id)).toBe(true);
   });
 
-  it('uses a staggered second ring when a hub has too many exits for one ring', () => {
+  it('spaces exits identically to hubs (SPOKE_BASE_RADIUS === HUB_SPACING), keeps >= 35° between spokes, and uses staggered rings when crowded', () => {
+    expect(SPOKE_BASE_RADIUS).toBe(HUB_SPACING);
     const conns: Connection[] = [
       makeConn(1, roads[0].id, roads[1].id, 20),
       makeConn(2, roads[0].id, roads[2].id, 7),
@@ -71,8 +72,39 @@ describe('incremental frozen road layout', () => {
       const ep = st.pos.get(e)!;
       return Math.round(Math.hypot(ep.x - hp.x, ep.y - hp.y));
     });
-    expect(Math.min(...radii)).toBeGreaterThanOrEqual(SPOKE_BASE_RADIUS - 1);
-    expect(Math.max(...radii)).toBeGreaterThan(SPOKE_BASE_RADIUS + 20);
+    expect(Math.min(...radii)).toBeGreaterThanOrEqual(HUB_SPACING - 1);
+    expect(Math.max(...radii)).toBeGreaterThan(HUB_SPACING + 40);
+  });
+
+  it('lays out separate components with zero inter-component edge crossings', () => {
+    const conns: Connection[] = [
+      // Component 1: Sectun-Qinsom chain
+      makeConn(1, 'TNL-183', 'TNL-013', 7),
+      makeConn(2, 'TNL-183', 'TNL-335', 20),
+      makeConn(3, 'TNL-335', 'TNL-098', 7),
+      makeConn(4, 'TNL-013', '1206', 20),
+      makeConn(5, 'TNL-013', '0201', 7),
+      makeConn(6, 'TNL-013', '1202', 7),
+      makeConn(7, 'TNL-335', '4348', 7),
+      makeConn(8, 'TNL-335', '2316', 20),
+      // Component 2: Curos-Avulsum <-> Fynites-Aeaosum
+      makeConn(9, 'TNL-038', 'TNL-263', 20),
+      makeConn(10, 'TNL-038', '0329', 7),
+      // Component 3: Hetitos-Iuaerom <-> Cilos-Avioaum
+      makeConn(11, 'TNL-225', 'TNL-084', 7),
+      makeConn(12, 'TNL-225', '0214', 7),
+      // Component 4: Oynos-Eramtum
+      makeConn(13, 'TNL-080', '1324', 7),
+    ];
+    const g = buildRoadGraph(conns);
+    const st = updateRoadLayout(g, emptyRoadLayout(), 'TNL-183');
+    for (let i = 0; i < conns.length; i++) {
+      for (let j = i + 1; j < conns.length; j++) {
+        const a = conns[i], b = conns[j];
+        if (a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to) continue;
+        expect(segCrosses(st.pos.get(a.from)!, st.pos.get(a.to)!, st.pos.get(b.from)!, st.pos.get(b.to)!)).toBe(false);
+      }
+    }
   });
 });
 
