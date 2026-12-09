@@ -172,6 +172,33 @@ describe('collision-free radial label placement', () => {
       }
     }
   });
+
+  it('falls back to a two-line hub label (code on second smaller line) in crowded spots rather than dropping it', () => {
+    // Narrow 155px corridor between two vertical edges around a hub at x=200, y=200:
+    // "Sasitos-Oyarlum [BM-335]" (~195px single-line) cannot fit, while 2-line (~125px wide) fits cleanly!
+    const segs: ScreenSegment[] = [
+      { x1: 120, y1: 0, x2: 120, y2: 400, pad: 3 },
+      { x1: 280, y1: 0, x2: 280, y2: 400, pad: 3 },
+    ];
+    const nodes: ScreenNode[] = [{ id: 'TNL-335', sx: 200, sy: 200, r: 8 }];
+    const cands: LabelCandidate[] = [{
+      id: 'TNL-335',
+      kind: 'hub',
+      text: 'Sasitos-Oyarlum',
+      code: '[BM-335]',
+      codeTooltip: 'BM - Black Medium',
+      sx: 200,
+      sy: 200,
+      nodeRadiusPx: 8,
+      fontSizePx: 12,
+    }];
+    const placed = placeLabels(cands, segs, nodes, { w: 400, h: 400 });
+    expect(placed).toHaveLength(1);
+    expect(placed[0].twoLine).toBe(true);
+    expect(placed[0].code).toBe('[BM-335]');
+    expect(placed[0].line2Sy).toBeGreaterThan(placed[0].sy);
+    for (const s of segs) expect(segmentIntersectsRect(s, placed[0].box, 0)).toBe(false);
+  });
 });
 
 describe('home reachability filter', () => {

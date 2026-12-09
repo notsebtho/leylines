@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseLine, parseTime } from './parse';
-import { resolveZone, searchZones, zones } from './zones';
+import { getZoneCodeInfo, resolveZone, searchZones, zoneById, zones } from './zones';
 import { findRoute } from './route';
 import type { Connection } from './types';
 
@@ -27,10 +27,45 @@ describe('zone search & resolution', () => {
   it('finds world zones by prefix', () => {
     expect(searchZones('thetf')[0].name).toMatch(/^Thetford/);
   });
-  it('resolves zones by ID, exact name, prefix, or minor OCR typo', () => {
+  it('derives Portaler-style codes for all Roads zones and none for world zones', () => {
+    const expected: [string, string, string, string][] = [
+      ['TNL-013', 'Touos-Uoemtum', 'R-013', 'R - Royal'],
+      ['TNL-225', 'Hetitos-Iuaerom', 'RR-225', 'RR - Royal Red'],
+      ['TNL-183', 'Sectun-Qinsom', 'HD-183', 'HD - Hideout Deep'],
+      ['TNL-339', 'Suyitos-Oyarlos', 'DR-339', 'DR - Deep Raid'],
+      ['TNL-098', 'Soues-Uzurtum', 'M-098', 'M - Medium'],
+      ['TNL-335', 'Sasitos-Oyarlum', 'BM-335', 'BM - Black Medium'],
+      ['TNL-242', 'Cetitos-Aiayrom', 'BL-242', 'BL - Black Low'],
+      ['TNL-340', 'Fuyitos-Acalun', 'L-340', 'L - Low'],
+      ['TNL-380', 'Secent-Et-Vyntum', 'H-380', 'H - Hideout'],
+    ];
+    for (const [id, name, code, tooltip] of expected) {
+      const z = zoneById.get(id)!;
+      expect(z.name).toBe(name);
+      expect(z.code).toBe(code);
+      expect(getZoneCodeInfo(z)?.tooltip).toBe(tooltip);
+    }
+    expect(zones.filter((z) => z.kind === 'road').every((z) => Boolean(z.code))).toBe(true);
+    expect(zones.filter((z) => z.kind === 'world').every((z) => z.code === undefined)).toBe(true);
+  });
+  it('searches Roads zones by Portaler code, compact code, or numeric suffix', () => {
+    expect(searchZones('HD-183')[0].id).toBe('TNL-183');
+    expect(searchZones('hd183')[0].id).toBe('TNL-183');
+    expect(searchZones('183')[0].id).toBe('TNL-183');
+    expect(searchZones('RR-225')[0].id).toBe('TNL-225');
+    expect(searchZones('rr225')[0].id).toBe('TNL-225');
+    expect(searchZones('225')[0].id).toBe('TNL-225');
+    expect(searchZones('R-013')[0].id).toBe('TNL-013');
+    expect(searchZones('013')[0].id).toBe('TNL-013');
+  });
+  it('resolves pasted Portaler "Name [CODE]", bare codes, IDs, names, or minor OCR typos', () => {
     expect(resolveZone(road.id)).toEqual({ zone: road });
     expect(resolveZone(road.id.toLowerCase())).toEqual({ zone: road });
     expect(resolveZone(road.name)).toEqual({ zone: road });
+    expect(resolveZone('Hetitos-Iuaerom [RR-225]')).toMatchObject({ zone: { id: 'TNL-225', name: 'Hetitos-Iuaerom', code: 'RR-225' } });
+    expect(resolveZone('RR-225')).toMatchObject({ zone: { id: 'TNL-225' } });
+    expect(resolveZone('rr225')).toMatchObject({ zone: { id: 'TNL-225' } });
+    expect(resolveZone('Sectun-Qinsom [HD-183]')).toMatchObject({ zone: { id: 'TNL-183' } });
     expect(resolveZone('Thetford')).toMatchObject({ zone: { name: 'Thetford' } });
     // 1-char typo in a long Roads zone name
     const typo = road.name.slice(0, -1) + (road.name.endsWith('z') ? 'a' : 'z');
@@ -40,6 +75,24 @@ describe('zone search & resolution', () => {
 });
 
 describe('parseLine', () => {
+  it('accepts Portaler "Name [CODE]", bare codes, and numeric suffixes in one-line entry', () => {
+    const p1 = parseLine('Hetitos-Iuaerom [RR-225] 4:12 20');
+    expect(p1.error).toBeUndefined();
+    expect(p1.to?.id).toBe('TNL-225');
+    expect(p1).toMatchObject({ minutes: 252, size: 20 });
+
+    const p2 = parseLine('Sectun-Qinsom [HD-183] > RR-225 3:30');
+    expect(p2.error).toBeUndefined();
+    expect(p2.from?.id).toBe('TNL-183');
+    expect(p2.to?.id).toBe('TNL-225');
+    expect(p2).toMatchObject({ minutes: 210, size: 7 });
+
+    // Numeric suffix like "225" must not be misread as 2h25 when an explicit time follows
+    const p3 = parseLine('225 4:12');
+    expect(p3.error).toBeUndefined();
+    expect(p3.to?.id).toBe('TNL-225');
+    expect(p3.minutes).toBe(252);
+  });
   it('defaults size to 7', () => {
     const p = parseLine(`${words} 4:12`);
     expect(p).toMatchObject({ minutes: 252, size: 7 });

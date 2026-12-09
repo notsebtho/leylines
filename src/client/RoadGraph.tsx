@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { searchZones, zoneById, type Zone } from '../shared/zones';
+import { formatZoneDisplay, getZoneCodeInfo, searchZones, zoneById, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import type { Pt } from './layout';
@@ -14,6 +14,7 @@ import {
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 import { formatExactRemaining, getEdgeVisual } from './edgeStyle';
 import { CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
+import { ZoneName } from './ZoneName';
 
 interface Props {
   conns: Connection[];
@@ -140,7 +141,7 @@ export function RoadGraph({
     setView({ x: cx - w / 2, y: cy - h / 2, w, h });
   };
 
-  const fitAll = () => framePoints([...layout.pos.values()], 15, 480, 380, 105, 68);
+  const fitAll = () => framePoints([...layout.pos.values()], 15, 480, 380, 150, 68);
 
   // Focal node for 2–3 hop local detail
   const focalId = useMemo(() => {
@@ -167,8 +168,8 @@ export function RoadGraph({
     if (framedRef.current || conns.length === 0 || layout.pos.size < 2 || px.w <= 1) return;
     framedRef.current = true;
     if (isSmallGraph) {
-      // Reserve ~105px horizontal & ~68px vertical screen margin so outer exit labels fit cleanly inside Panel A
-      framePoints([...layout.pos.values()], 15, 480, 380, 105, 68);
+      // Reserve ~150px horizontal & ~68px vertical screen margin so outer exit labels fit cleanly inside Panel A
+      framePoints([...layout.pos.values()], 15, 480, 380, 150, 68);
       return;
     }
     const localHubPts = graph.hubs
@@ -383,7 +384,7 @@ export function RoadGraph({
       const sp = toScreen(p);
       const exits = graph.exitsByHub.get(id) ?? [];
       const isCollapsed = collapsedHubs.has(id) && exits.length > 0;
-      const text = isCollapsed ? `${z.name} +${exits.length}` : z.name;
+      const codeInfo = getZoneCodeInfo(z);
       const parentId = layout.exitParent.get(id);
       let preferredAngle: number | undefined;
       if (parentId && layout.pos.has(parentId)) {
@@ -393,7 +394,10 @@ export function RoadGraph({
       return {
         id,
         kind: meta.role === 'hub' ? 'hub' : 'exit',
-        text,
+        text: z.name,
+        code: codeInfo ? `[${codeInfo.code}]` : undefined,
+        codeTooltip: codeInfo?.tooltip,
+        suffix: isCollapsed ? `+${exits.length}` : undefined,
         sx: sp.x,
         sy: sp.y,
         nodeRadiusPx: meta.radiusPx,
@@ -721,13 +725,35 @@ export function RoadGraph({
           <text
             key={lbl.id}
             data-label-id={lbl.id}
+            data-two-line={lbl.twoLine ? '1' : undefined}
             x={lbl.sx}
             y={lbl.sy}
             textAnchor={lbl.anchor}
             fontSize={lbl.fontSizePx}
             className={`node-label ${lbl.id === selected?.id ? 'sel' : ''} ${graph.roles.get(lbl.id) === 'hub' ? 'hub' : 'exit'}`}
           >
-            {lbl.text}
+            {lbl.twoLine ? (
+              <>
+                <tspan x={lbl.sx} y={lbl.sy}>{lbl.text}{lbl.suffix ? ` ${lbl.suffix}` : ''}</tspan>
+                {lbl.code && (
+                  <tspan className="node-code" x={lbl.sx} y={lbl.line2Sy} fontSize={lbl.codeFontSizePx}>
+                    {lbl.code}
+                    {lbl.codeTooltip && <title>{lbl.codeTooltip}</title>}
+                  </tspan>
+                )}
+              </>
+            ) : (
+              <>
+                {lbl.text}
+                {lbl.code && (
+                  <tspan className="node-code" fontSize={lbl.codeFontSizePx}>
+                    {' '}{lbl.code}
+                    {lbl.codeTooltip && <title>{lbl.codeTooltip}</title>}
+                  </tspan>
+                )}
+                {lbl.suffix && <tspan>{' '}{lbl.suffix}</tspan>}
+              </>
+            )}
           </text>
         ))}
       </svg>
@@ -773,36 +799,36 @@ export function RoadGraph({
                     setJumpOpen(false);
                   }}
                 >
-                  <span>{z.name}</span>
-                  <small className="muted">{layout.pos.has(z.id) ? 'on map' : z.kind === 'road' ? z.id : z.color}</small>
+                  <span><ZoneName zone={z} /></span>
+                  <small className="muted">{layout.pos.has(z.id) ? 'on map' : z.kind === 'road' ? (z.tier ? `T${z.tier}` : 'Roads') : z.color}</small>
                 </li>
               ))}
             </ul>
           )}
         </div>
         <button onClick={onCenterMe} disabled={!current && !home} title="Center on current location">◎ Me</button>
-        {home && <button onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}>⌂ Home</button>}
+        {home && <button onClick={onCenterHome} title={`Center on ${zoneById.get(home) ? formatZoneDisplay(zoneById.get(home)!) : 'Home'}`}>⌂ Home</button>}
         <button onClick={fitAll} title="Fit whole road graph">Fit</button>
       </div>
 
-      {/* Hover tooltip: shows zone code (e.g. TNL-183), tier, and exact remaining timers */}
+      {/* Hover tooltip: shows zone code (e.g. [RR-225]), type/tier, and exact remaining timers */}
       {tooltip && tipPos && (
         <div
           className="map-tooltip"
           style={{
-            left: Math.min(px.w - 245, Math.max(12, tipPos.x + 14)),
+            left: Math.min(px.w - 275, Math.max(12, tipPos.x + 14)),
             top: Math.min(px.h - 150, Math.max(12, tipPos.y + 14)),
           }}
         >
           {tooltip.kind === 'node' ? (
             <>
               <div className="tip-head">
-                <strong>{tooltip.zone.name}</strong>
-                <span className="tip-code">{tooltip.zone.id}{tooltip.zone.tier ? ` · T${tooltip.zone.tier}` : ''}</span>
+                <strong><ZoneName zone={tooltip.zone} /></strong>
+                <span className="tip-code">{tooltip.zone.tier ? `T${tooltip.zone.tier}` : tooltip.zone.id}</span>
               </div>
               <div className="muted small cap">
                 {tooltip.zone.kind === 'road'
-                  ? `Road hub${tooltip.zone.hideout ? ' · Hideout' : ''}`
+                  ? `Road hub${getZoneCodeInfo(tooltip.zone) ? ` · ${getZoneCodeInfo(tooltip.zone)!.label}` : ''}`
                   : `${tooltip.zone.color} zone exit`}
               </div>
               {tooltip.conns.length > 0 && (
@@ -813,7 +839,7 @@ export function RoadGraph({
                     return (
                       <li key={c.id}>
                         <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
-                        <span>{other?.name ?? '?'}</span>
+                        <span>{other ? <ZoneName zone={other} /> : '?'}</span>
                         <b className={left < 120 ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
                       </li>
                     );
@@ -825,7 +851,9 @@ export function RoadGraph({
           ) : (
             <>
               <div className="tip-head">
-                <strong>{tooltip.from?.name ?? tooltip.conn.from} → {tooltip.to?.name ?? tooltip.conn.to}</strong>
+                <strong>
+                  {tooltip.from ? <ZoneName zone={tooltip.from} /> : tooltip.conn.from} → {tooltip.to ? <ZoneName zone={tooltip.to} /> : tooltip.conn.to}
+                </strong>
               </div>
               <div className="tip-meta">
                 <i className={`dot-sz ${tooltip.conn.size === 20 ? 's20' : 's7'}`} />
@@ -845,7 +873,7 @@ export function RoadGraph({
       {route && route.length > 1 && (
         <div className="route-pill">
           <span className="route-pill-dot" />
-          <span>{route[0].zone.name} → {route[route.length - 1].zone.name}</span>
+          <span><ZoneName zone={route[0].zone} /> → <ZoneName zone={route[route.length - 1].zone} /></span>
           <small className="muted">{route.length - 1} jumps</small>
           {onClearRoute && <button onClick={onClearRoute} title="Clear active route" aria-label="Clear route">✕</button>}
         </div>

@@ -21,6 +21,13 @@ export function parseTime(s: string): number | null {
   return null;
 }
 
+/** Strict time formats with explicit delimiters/units (never confused with a 3-digit zone number like "225"). */
+function parseExplicitTime(s: string): number | null {
+  const t = s.trim().toLowerCase();
+  if (!/[:hm]/.test(t)) return null;
+  return parseTime(t);
+}
+
 export interface LineParse {
   fromQuery?: string;
   toQuery: string;
@@ -35,7 +42,8 @@ export interface LineParse {
 
 /**
  * Parse one line of power-user entry: "[from >] to time [size]".
- * Size defaults to 7. Zone words can be partial: "qii nus 4:12" or "qii nus 4:12 20".
+ * Size defaults to 7. Accepts partial names, bare codes ("RR-225"), numbers ("225"),
+ * or pasted Portaler format ("Hetitos-Iuaerom [RR-225] 4:12 20").
  */
 export function parseLine(line: string): LineParse {
   let fromQuery: string | undefined;
@@ -47,18 +55,35 @@ export function parseLine(line: string): LineParse {
   let minutes: number | null = null;
   let size: PortalSize = DEFAULT_SIZE;
   let invalidSize = false;
-  const zoneWords: string[] = [];
-  for (const w of words) {
-    if (minutes === null) {
-      const t = parseTime(w);
-      if (t !== null) { minutes = t; continue; }
-    }
-    if (/^\d+$/.test(w)) {
-      if (SIZES.includes(+w as PortalSize)) { size = +w as PortalSize; continue; }
-      if (+w === 2) { invalidSize = true; continue; }
-    }
-    zoneWords.push(w);
+  let timeIdx = -1;
+  let sizeIdx = -1;
+
+  // Pass 1: locate explicit time token (e.g. "4:12", "4h12", "45m") from the right so a leading zone number ("225 4:12") isn't consumed as time
+  for (let i = words.length - 1; i >= 0; i--) {
+    const t = parseExplicitTime(words[i]);
+    if (t !== null) { minutes = t; timeIdx = i; break; }
   }
+  // Pass 2: locate trailing portal size token (7, 20, or rejected 2) if after/separate from zone query
+  for (let i = words.length - 1; i >= 0; i--) {
+    if (i === timeIdx) continue;
+    if (/^\d+$/.test(words[i])) {
+      const n = +words[i];
+      if (SIZES.includes(n as PortalSize)) { size = n as PortalSize; sizeIdx = i; break; }
+      if (n === 2) { invalidSize = true; sizeIdx = i; break; }
+    }
+    // Stop scanning for size once we hit non-numeric zone words (unless we haven't passed time yet)
+    if (i < timeIdx || timeIdx === -1) break;
+  }
+  // Pass 3: if no explicit time token was found, accept compact 3–4 digit time ("412" -> 4h12) from the right
+  if (minutes === null) {
+    for (let i = words.length - 1; i >= 1; i--) {
+      if (i === sizeIdx) continue;
+      const t = parseTime(words[i]);
+      if (t !== null) { minutes = t; timeIdx = i; break; }
+    }
+  }
+
+  const zoneWords = words.filter((_, i) => i !== timeIdx && i !== sizeIdx);
   const toQuery = zoneWords.join(' ');
   const toOptions = toQuery ? searchZones(toQuery, { limit: 5 }) : [];
   const from = fromQuery ? searchZones(fromQuery, { limit: 1 })[0] : undefined;

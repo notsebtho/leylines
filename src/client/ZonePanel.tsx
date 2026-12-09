@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { zoneById, type Zone } from '../shared/zones';
+import { getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
 import { formatMinutes } from '../shared/parse';
 import type { Connection } from '../shared/types';
 import { ZoneBadge } from './ZoneBadge';
+import { ZoneName } from './ZoneName';
 
 type SlotKind = 'portal' | 'hideout' | 'camp_solo' | 'camp_group' | 'boss' | 'dungeon_solo' | 'dungeon_group' | 'dungeon_raid' | 'resource' | 'mists';
 interface Details {
@@ -193,14 +194,15 @@ export function ZonePanel({ zone, conns, now, isHome, canEdit, onFrom, onRouteTo
     if (zone.kind === 'road') loadDetails().then((all) => setD(all[zone.id] ?? null));
   }, [zone]);
   const links = conns.filter((c) => c.from === zone.id || c.to === zone.id);
+  const codeInfo = getZoneCodeInfo(zone);
   const label = zone.kind === 'road'
-    ? `Roads${zone.hideout ? ', hideout zone' : ''}${zone.tier ? `, T${zone.tier}` : ''}`
+    ? `Roads${codeInfo ? ` · ${codeInfo.label}` : ''}${zone.tier ? ` · T${zone.tier}` : ''}`
     : `${zone.city ? 'City, ' : ''}${zone.color} zone`;
 
   return (
     <div className="entry zone-panel">
       <div>
-        <h2>{zone.name}{isHome && <span className="home-tag">Home</span>}</h2>
+        <h2><span><ZoneName zone={zone} /></span>{isHome && <span className="home-tag">Home</span>}</h2>
         <p className="muted cap">{label}</p>
       </div>
       <div className="row">

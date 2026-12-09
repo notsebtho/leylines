@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useId, useMemo, useState } from 'react';
-import { searchZones, type Zone } from '../shared/zones';
+import { formatZoneDisplay, searchZones, type Zone } from '../shared/zones';
 import { ZoneBadge } from './ZoneBadge';
 
 interface Props {
@@ -10,22 +10,26 @@ interface Props {
   onPicked?: () => void;
 }
 
-/** Type a few letters, pick from the list. Arrow keys + Enter, or tap. */
+/** Type a few letters or a Roads code (e.g. "RR-225", "225"), pick from the list. Arrow keys + Enter, or tap. */
 export const ZonePicker = forwardRef<HTMLInputElement, Props>(function ZonePicker(
   { label, value, onChange, placeholder, onPicked },
   ref,
 ) {
-  const [text, setText] = useState(value?.name ?? '');
+  const displayValue = formatZoneDisplay(value);
+  const [text, setText] = useState(displayValue);
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const id = useId();
-  useEffect(() => setText(value?.name ?? ''), [value]);
-  const options = useMemo(() => (open && text && text !== value?.name ? searchZones(text, { limit: 6 }) : []), [text, open, value]);
+  useEffect(() => setText(formatZoneDisplay(value)), [value]);
+  const options = useMemo(
+    () => (open && text && text !== displayValue ? searchZones(text, { limit: 6 }) : []),
+    [text, open, displayValue],
+  );
   useEffect(() => setHi(0), [text]);
 
   const pick = (z: Zone) => {
     onChange(z);
-    setText(z.name);
+    setText(formatZoneDisplay(z));
     setOpen(false);
     onPicked?.();
   };

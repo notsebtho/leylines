@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { zoneById, zones, type Zone } from '../shared/zones';
+import { formatZoneDisplay, zoneById, zones, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import { computeReachableFromHome } from '../shared/reachability';
 import { worldPos, type Pt } from './layout';
 import { COLOR_20, COLOR_7, COLOR_WARN, formatExactRemaining, WARN_MINUTES } from './edgeStyle';
 import { CITY_KIND_LABEL, CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
+import { ZoneName } from './ZoneName';
 
 interface Props {
   conns: Connection[];
@@ -424,7 +425,7 @@ export function ContinentPanel({
       {/* Hint when home isn't connected to any mapped road */}
       {!reach.homeConnected && (
         <div className="continent-hint" role="status">
-          Home ({zoneById.get(reach.homeId)?.name ?? reach.homeId}) isn&apos;t connected to any mapped road
+          Home ({zoneById.get(reach.homeId) ? formatZoneDisplay(zoneById.get(reach.homeId)!) : reach.homeId}) isn&apos;t connected to any mapped road
         </div>
       )}
 
@@ -454,7 +455,7 @@ export function ContinentPanel({
                   return (
                     <li key={c.id}>
                       <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
-                      <span>via {hub?.name ?? '?'}</span>
+                      <span>via {hub ? <ZoneName zone={hub} /> : '?'}</span>
                       <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
                     </li>
                   );

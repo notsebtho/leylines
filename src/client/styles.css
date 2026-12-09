@@ -41,6 +41,7 @@ h2 { font-size: 17px; margin: 0; } h3 { font-size: 14px; margin: 18px 0 8px; fon
 .royal-badge-icon { flex: none; display: inline-block; }
 .badge b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge small { color: var(--muted); font-size: 12px; text-transform: capitalize; }
+.zone-code { color: var(--muted); font-weight: 400; font-size: 0.92em; white-space: nowrap; }
 .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
 .c-blue { background: var(--blue); } .c-yellow { background: var(--yellow); } .c-red { background: var(--red); }
 .c-black { background: var(--black); } .c-road { background: var(--road); border-radius: 2px; }
@@ -125,6 +126,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 }
 .node-label.hub, .node-label.exit { fill: #f3f6fb; font-weight: 600; }
 .node-label.sel { fill: #ffffff; font-weight: 700; }
+.node-label .node-code { fill: #98a3b3; font-weight: 400; pointer-events: all; cursor: default; }
 
 .empty-overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; padding: 24px; text-align: center; }
 
@@ -162,7 +164,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .expiry-toggle .chev { color: var(--muted); }
 .expiry-rows {
   position: absolute; top: 100%; right: 0;
-  margin: 6px 0 0; padding: 4px; list-style: none; width: 310px; max-height: 55dvh; overflow-y: auto;
+  margin: 6px 0 0; padding: 4px; list-style: none; width: 350px; max-height: 55dvh; overflow-y: auto;
   background: #181b21f5; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px #000a;
 }
 .expiry-row {
@@ -202,7 +204,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 
 /* Hover tooltip */
 .map-tooltip {
-  position: absolute; z-index: 8; pointer-events: none; width: 232px;
+  position: absolute; z-index: 8; pointer-events: none; width: 264px;
   background: #14171df7; border: 1px solid #353c48; border-radius: 8px; padding: 10px 12px;
   box-shadow: 0 10px 30px #000b; font-size: 12.5px;
 }

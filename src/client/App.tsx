@@ -407,7 +407,7 @@ export function App() {
                 </p>
               </>
             )}
-            <ZonePicker label="Your home" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="Default: Sectun-Qinsom" />
+            <ZonePicker label="Your home" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="Default: Sectun-Qinsom [HD-183]" />
           </div>
         )}
       </aside>

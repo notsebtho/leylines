@@ -27,13 +27,14 @@ export interface RoadGraph {
 }
 
 // Exits are full-size nodes spaced identically to hubs: spoke length === hub-to-hub spacing.
-export const HUB_SPACING = 360;
+// Sized to comfortably accommodate wider "Name [CODE]" hub labels without crowding.
+export const HUB_SPACING = 420;
 export const SPOKE_BASE_RADIUS = HUB_SPACING;
-export const SPOKE_RING_STEP = 155;
+export const SPOKE_RING_STEP = 165;
 export const MIN_SPOKE_ANGLE = (36 * Math.PI) / 180; // >= ~35° between adjacent exit spokes
 export const HUB_EDGE_CLEARANCE = (38 * Math.PI) / 180; // minimum clearance from any hub-to-hub edge
 export const MIN_HUB_DIST = HUB_SPACING * 0.92;
-const LABEL_FOOTPRINT_PAD = 95;
+const LABEL_FOOTPRINT_PAD = 135;
 
 export function emptyRoadLayout(): RoadLayoutState {
   return { pos: new Map(), pinned: new Set(), exitParent: new Map(), initialized: false };
@@ -133,9 +134,9 @@ function pointToSegDist(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(p.x - q.x, p.y - q.y);
 }
 
-/** Estimate the outer world radius occupied by a hub's exit fan (including exit node + label margin). */
+/** Estimate the outer world radius occupied by a hub's exit fan (including exit node + wider "Name [CODE]" label margin). */
 export function hubFanFootprint(exitCount: number, hubDegree: number): number {
-  if (exitCount <= 0) return 110;
+  if (exitCount <= 0) return 165;
   const singleCap = Math.max(1, Math.floor((Math.PI * 2 - hubDegree * HUB_EDGE_CLEARANCE * 1.8) / MIN_SPOKE_ANGLE));
   const rings = exitCount > singleCap ? 2 : 1;
   const outerR = SPOKE_BASE_RADIUS + (rings - 1) * SPOKE_RING_STEP;
@@ -617,8 +618,8 @@ export function updateRoadLayout(
     pos.clear();
     const comps = hubComponents(graph.hubs, hubAdj, preferredRoot);
     // Pack disconnected components in disjoint 2D shelf boxes (exact fan+label bounds -> zero inter-component crossings)
-    const compGapX = 180;
-    const compGapY = 170;
+    const compGapX = 340;
+    const compGapY = 200;
     let rowStartX = 0;
     let rowX = 0;
     let rowY = 0;

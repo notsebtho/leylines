@@ -1,5 +1,6 @@
 import type { Zone } from '../shared/zones';
 import { CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
+import { ZoneName } from './ZoneName';
 
 export function ZoneBadge({ zone, compact }: { zone: Zone; compact?: boolean }) {
   const city = CITY_MARKERS.get(zone.id);
@@ -13,7 +14,7 @@ export function ZoneBadge({ zone, compact }: { zone: Zone; compact?: boolean }) 
       ) : (
         <i className={`dot c-${zone.color}`} />
       )}
-      <b>{zone.name}</b>
+      <b><ZoneName zone={zone} /></b>
       {!compact && <small>{tag}{zone.tier ? ` · T${zone.tier}` : ''}</small>}
     </span>
   );

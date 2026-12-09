@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Zone } from '../shared/zones';
+import { formatZoneDisplay, type Zone } from '../shared/zones';
 import { DEFAULT_SIZE, SIZES, formatMinutes, parseLine, type PortalSize } from '../shared/parse';
 import { api } from './api';
 import { ZonePicker } from './ZonePicker';
@@ -29,7 +29,7 @@ function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
     setBusy(true);
     try {
       const r = await api.add({ from: src.id, to: to.id, size, minutesLeft: minutes, seenMinutesAgo: seenAgo });
-      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, size ${size}` });
+      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${formatZoneDisplay(src)} → ${formatZoneDisplay(to)}, ${formatMinutes(minutes)}, size ${size}` });
       setFrom(to);
       return true;
     } catch (e) {
@@ -86,7 +86,7 @@ function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
   return (
     <form className="entry" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <ZonePicker label="From" value={from} onChange={setFrom} placeholder="Where you are" onPicked={() => toRef.current?.focus()} />
-      <ZonePicker ref={toRef} label="To" value={to} onChange={setTo} placeholder="Type 2–3 letters" onPicked={() => hRef.current?.focus()} />
+      <ZonePicker ref={toRef} label="To" value={to} onChange={setTo} placeholder="Zone name or code (e.g. RR-225)" onPicked={() => hRef.current?.focus()} />
       <div className="row">
         <label className="field"><span>Hours</span>
           <input ref={hRef} inputMode="numeric" value={h} maxLength={2} onChange={(e) => setH(e.target.value.replace(/\D/g, ''))} placeholder="4" />
@@ -136,7 +136,7 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
           className="mono"
           value={line}
           onChange={(e) => setLine(e.target.value)}
-          placeholder="qii nus 4:12"
+          placeholder="qii nus 4:12 or RR-225 4:12"
         />
       </label>
       {line && (
@@ -145,7 +145,7 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
           {p.minutes !== null && <span>{formatMinutes(p.minutes)}</span>}
           <span>size {p.size}</span>
           {p.toOptions.length > 1 && (
-            <div className="alts">also: {p.toOptions.slice(1, 4).map((z) => z.name).join(', ')}</div>
+            <div className="alts">also: {p.toOptions.slice(1, 4).map((z) => formatZoneDisplay(z)).join(', ')}</div>
           )}
           {p.error && <div className="err">{p.error}</div>}
         </div>

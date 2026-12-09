@@ -24,6 +24,12 @@ export interface LabelCandidate {
   id: string;
   kind: 'hub' | 'exit';
   text: string;
+  /** Optional bracketed Portaler-style code (e.g. "[RR-225]") for Roads hubs; undefined for exits. */
+  code?: string;
+  /** Hover tooltip for the code (e.g. "RR - Royal Red"). */
+  codeTooltip?: string;
+  /** Optional collapsed exit count suffix (e.g. "+6"). */
+  suffix?: string;
   sx: number;
   sy: number;
   nodeRadiusPx: number;
@@ -37,11 +43,19 @@ export interface LabelCandidate {
 export interface PlacedLabel {
   id: string;
   text: string;
-  /** Text baseline anchor in screen pixels. */
+  code?: string;
+  codeTooltip?: string;
+  suffix?: string;
+  /** When true, render `code` on a smaller second line below `text` to avoid crowding/dropping. */
+  twoLine: boolean;
+  /** Text baseline anchor in screen pixels (line 1). */
   sx: number;
   sy: number;
+  /** Baseline Y for line 2 when `twoLine` is true. */
+  line2Sy?: number;
   anchor: 'start' | 'middle' | 'end';
   fontSizePx: number;
+  codeFontSizePx: number;
   box: ScreenBox;
 }
 
@@ -273,6 +287,8 @@ function exitSlots(c: LabelCandidate, boxW: number, boxH: number, haloX: number)
     primary(-6),
     primary(6),
     vertPrimary(ca >= 0 ? 6 : -6),
+    ca >= 0 ? aboveStart() : aboveEnd(),
+    ca >= 0 ? belowStart() : belowEnd(),
     inwardEdgeVert(),
     flipped(dyPref),
     flipped(0),
@@ -301,49 +317,101 @@ export function placeLabels(
   const placed: PlacedLabel[] = [];
   const haloX = 3;
   const haloY = 2;
+  const topInset = viewport.h > 260 ? 50 : 4;
+  const bottomInset = viewport.h > 260 ? 40 : 4;
+
+  const fitsSlot = (box: ScreenBox): boolean => {
+    // 1. Inside viewport (stay clear of the top toolbar ~50px and bottom legend ~40px)
+    if (box.x < 4 || box.y < topInset || box.x + box.w > viewport.w - 4 || box.y + box.h > viewport.h - bottomInset) {
+      return false;
+    }
+    // 2. Zero label-label overlap
+    for (const p of placed) {
+      if (rectsOverlap(box, p.box, 2)) return false;
+    }
+    // 3. Zero label-edge overlap
+    for (const seg of segments) {
+      if (segmentIntersectsRect(seg, box, 2)) return false;
+    }
+    // 4. Zero label-node overlap
+    for (const n of nodes) {
+      if (circleIntersectsRect(n.sx, n.sy, n.r + 2, box)) return false;
+    }
+    return true;
+  };
 
   for (const c of candidates) {
     if (c.sx < -40 || c.sy < -40 || c.sx > viewport.w + 40 || c.sy > viewport.h + 40) continue;
 
-    const textW = measureTextWidth(c.text, c.fontSizePx, true);
-    const boxW = textW + haloX * 2;
-    const boxH = Math.ceil(c.fontSizePx * 1.2) + haloY * 2;
+    const codeInlineSize = Math.round(c.fontSizePx * 0.92 * 10) / 10;
+    const nameW = measureTextWidth(c.text, c.fontSizePx, true);
+    const codeInlineW = c.code ? measureTextWidth(` ${c.code}`, codeInlineSize, false) : 0;
+    const suffixW = c.suffix ? measureTextWidth(` ${c.suffix}`, c.fontSizePx, true) : 0;
+    const singleBoxW = nameW + codeInlineW + suffixW + haloX * 2;
+    const singleBoxH = Math.ceil(c.fontSizePx * 1.2) + haloY * 2;
 
-    const slots = c.kind === 'hub' ? hubSlots(c, boxW, boxH, haloX) : exitSlots(c, boxW, boxH, haloX);
+    const singleSlots = c.kind === 'hub' ? hubSlots(c, singleBoxW, singleBoxH, haloX) : exitSlots(c, singleBoxW, singleBoxH, haloX);
 
     let winner: PlacedLabel | null = null;
-    for (const sl of slots) {
-      const box: ScreenBox = { x: sl.boxX, y: sl.boxY, w: boxW, h: boxH };
-
-      // 1. Inside viewport (stay clear of the top toolbar ~50px and bottom legend ~42px)
-      const topInset = viewport.h > 260 ? 50 : 4;
-      const bottomInset = viewport.h > 260 ? 40 : 4;
-      if (box.x < 4 || box.y < topInset || box.x + box.w > viewport.w - 4 || box.y + box.h > viewport.h - bottomInset) {
-        continue;
-      }
-      // 2. Zero label-label overlap
-      let collides = false;
-      for (const p of placed) {
-        if (rectsOverlap(box, p.box, 2)) { collides = true; break; }
-      }
-      if (collides) continue;
-
-      // 3. Zero label-edge overlap
-      for (const seg of segments) {
-        if (segmentIntersectsRect(seg, box, 2)) { collides = true; break; }
-      }
-      if (collides) continue;
-
-      // 4. Zero label-node overlap
-      for (const n of nodes) {
-        if (circleIntersectsRect(n.sx, n.sy, n.r + 2, box)) { collides = true; break; }
-      }
-      if (collides) continue;
+    for (const sl of singleSlots) {
+      const box: ScreenBox = { x: sl.boxX, y: sl.boxY, w: singleBoxW, h: singleBoxH };
+      if (!fitsSlot(box)) continue;
 
       const baselineY = box.y + haloY + c.fontSizePx * 0.88;
       const textX = sl.anchor === 'start' ? box.x + haloX : sl.anchor === 'end' ? box.x + box.w - haloX : box.x + box.w / 2;
-      winner = { id: c.id, text: c.text, sx: textX, sy: baselineY, anchor: sl.anchor, fontSizePx: c.fontSizePx, box };
+      winner = {
+        id: c.id,
+        text: c.text,
+        code: c.code,
+        codeTooltip: c.codeTooltip,
+        suffix: c.suffix,
+        twoLine: false,
+        sx: textX,
+        sy: baselineY,
+        anchor: sl.anchor,
+        fontSizePx: c.fontSizePx,
+        codeFontSizePx: codeInlineSize,
+        box,
+      };
       break;
+    }
+
+    // Two-line fallback for crowded spots: keep the name on line 1 and move [CODE] to a smaller second line
+    if (!winner && c.code) {
+      const line1Text = c.suffix ? `${c.text} ${c.suffix}` : c.text;
+      const line1W = measureTextWidth(line1Text, c.fontSizePx, true);
+      const codeStackSize = Math.max(9.5, c.fontSizePx - 2);
+      const line2W = measureTextWidth(c.code, codeStackSize, false);
+      const line1H = Math.ceil(c.fontSizePx * 1.12);
+      const line2H = Math.ceil(codeStackSize * 1.12);
+      const twoBoxW = Math.max(line1W, line2W) + haloX * 2;
+      const twoBoxH = line1H + 1 + line2H + haloY * 2;
+
+      const twoSlots = c.kind === 'hub' ? hubSlots(c, twoBoxW, twoBoxH, haloX) : exitSlots(c, twoBoxW, twoBoxH, haloX);
+      for (const sl of twoSlots) {
+        const box: ScreenBox = { x: sl.boxX, y: sl.boxY, w: twoBoxW, h: twoBoxH };
+        if (!fitsSlot(box)) continue;
+
+        const baseline1Y = box.y + haloY + c.fontSizePx * 0.88;
+        const baseline2Y = box.y + haloY + line1H + 1 + codeStackSize * 0.88;
+        const textX = sl.anchor === 'start' ? box.x + haloX : sl.anchor === 'end' ? box.x + box.w - haloX : box.x + box.w / 2;
+        winner = {
+          id: c.id,
+          text: c.text,
+          code: c.code,
+          codeTooltip: c.codeTooltip,
+          suffix: c.suffix,
+          twoLine: true,
+          sx: textX,
+          sy: baseline1Y,
+          line2Sy: baseline2Y,
+          anchor: sl.anchor,
+          fontSizePx: c.fontSizePx,
+          codeFontSizePx: codeStackSize,
+          box,
+        };
+        break;
+      }
     }
 
     if (winner) placed.push(winner);
