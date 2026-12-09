@@ -55,7 +55,7 @@ app.post<{ Params: { map: string }; Body: NewConnection }>('/api/maps/:map/conne
   if (!(minutes > 0 && minutes <= 24 * 60)) return reply.code(400).send({ error: 'Time left must be between 1 minute and 24 hours' });
   const seen = Math.max(0, Math.min(60, Number(b.seenMinutesAgo ?? 0)));
   const res = db.upsert(map, user, { from: from.id, to: to.id, size: b.size, minutesLeft: minutes, seenMinutesAgo: seen });
-  broadcast(map, { type: 'upsert', conn: res.conn });
+  if (res.result !== 'unchanged') broadcast(map, { type: 'upsert', conn: res.conn });
   return res;
 });
 

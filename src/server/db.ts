@@ -79,10 +79,10 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     },
 
     /**
-     * Add a connection, or refresh it if the same pair is already mapped.
-     * A refresh only earns credit when the timer actually moved, so re-entering the same thing can't farm stats.
+     * Add a connection, or fix it if the same pair is already mapped with a different timer (> ~1 min) or size.
+     * Re-entering an unchanged portal does not earn stats credit.
      */
-    upsert(mapId: string, user: string, c: NewConnection): { conn: Connection; result: 'added' | 'verified' | 'unchanged' | 'corrected' } {
+    upsert(mapId: string, user: string, c: NewConnection): { conn: Connection; result: 'added' | 'unchanged' | 'corrected' } {
       const now = Date.now();
       const expiresAt = now + (c.minutesLeft - (c.seenMinutesAgo ?? 0)) * 60_000;
       const existing = db
@@ -102,10 +102,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         const drift = Math.abs(existing.expires_at - expiresAt);
         const sizeChanged = existing.size !== c.size;
         if (drift < 2 * 60_000 && !sizeChanged) {
-          // same timer: confirms it, but no extra credit if it was confirmed in the last 30 minutes
-          const recent = db.prepare(`select 1 from events where connection_id=? and kind in ('add','verify','correct') and at>?`).get(existing.id, now - 30 * 60_000);
-          if (!recent) log(mapId, user, 'verify', existing.id);
-          return { conn: row(existing), result: recent ? ('unchanged' as const) : ('verified' as const) };
+          return { conn: row(existing), result: 'unchanged' as const };
         }
         db.prepare(`update connections set expires_at=?, size=?, updated_at=? where id=?`).run(expiresAt, c.size, now, existing.id);
         log(mapId, user, 'correct', existing.id, existing.created_by);
@@ -135,7 +132,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         .prepare(
           `select u.user,
              sum(case when e.kind='add' and e.user=u.user then 1 else 0 end) added,
-             sum(case when e.kind='verify' and e.user=u.user then 1 else 0 end) verified,
              sum(case when e.kind='correct' and e.user=u.user then 1 else 0 end) corrected,
              sum(case when e.kind='route' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) used,
              sum(case when e.kind='flag' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) flagged
@@ -147,12 +143,12 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         .all({ m: mapId, s: sinceMs }) as any[];
       return rows
         .map((r) => ({
-          user: r.user, added: r.added, verified: r.verified, corrected: r.corrected,
+          user: r.user, added: r.added, corrected: r.corrected,
           usedInRoutes: r.used, flaggedWrong: r.flagged,
           accuracy: r.added ? Math.max(0, 1 - r.flagged / r.added) : 1,
         }))
-        .filter((s) => s.added + s.verified + s.corrected + s.usedInRoutes > 0)
-        .sort((a, b) => b.added + b.verified + b.corrected - (a.added + a.verified + a.corrected));
+        .filter((s) => s.added + s.corrected + s.usedInRoutes > 0)
+        .sort((a, b) => b.added + b.corrected - (a.added + a.corrected));
     },
   };
 }

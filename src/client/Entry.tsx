@@ -15,9 +15,8 @@ interface Props {
 
 const RESULT_TEXT = {
   added: 'Added',
-  verified: 'Confirmed (already mapped)',
-  unchanged: 'Already confirmed recently',
-  corrected: 'Updated the timer',
+  unchanged: 'Already mapped',
+  corrected: 'Updated',
 };
 
 /** Shared save + chain: after saving, the destination becomes the next From. */

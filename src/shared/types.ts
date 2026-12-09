@@ -11,13 +11,12 @@ export interface Connection {
   updatedAt: number;
 }
 
-export type EventKind = 'add' | 'verify' | 'correct' | 'delete' | 'flag';
+export type EventKind = 'add' | 'correct' | 'delete' | 'flag';
 export type DeleteReason = 'collapsed' | 'wrong' | 'mine';
 
 export interface MemberStats {
   user: string;
   added: number;
-  verified: number;
   corrected: number;
   usedInRoutes: number;
   flaggedWrong: number;

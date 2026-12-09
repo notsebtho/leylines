@@ -27,7 +27,7 @@ export const api = {
   setHome: (home: string | null) => call<{ home: string | null }>('PUT', `/api/maps/${MAP_ID}/home`, { home }),
   list: () => call<Connection[]>('GET', `/api/maps/${MAP_ID}/connections`),
   add: (c: NewConnection) =>
-    call<{ conn: Connection; result: 'added' | 'verified' | 'unchanged' | 'corrected' }>('POST', `/api/maps/${MAP_ID}/connections`, c),
+    call<{ conn: Connection; result: 'added' | 'unchanged' | 'corrected' }>('POST', `/api/maps/${MAP_ID}/connections`, c),
   remove: (id: number, reason: DeleteReason) => call('DELETE', `/api/maps/${MAP_ID}/connections/${id}?reason=${reason}`),
   routeUsed: (ids: number[]) => call('POST', `/api/maps/${MAP_ID}/route-used`, { ids }),
   stats: (days: number) => call<MemberStats[]>('GET', `/api/maps/${MAP_ID}/stats?days=${days}`),

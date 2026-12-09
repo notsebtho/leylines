@@ -23,8 +23,8 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
   Roads zones laid out next to the zones their portals open on. Royal cities link to their Outlands portal towns.
 - **Routing**: shortest path over world adjacency plus mapped portals, skipping portals that close
   before you'd reach them, with an option to prefer safer zones.
-- **Contribution stats**: every change is logged. Per member: added, verified (only when the timer
-  actually moved or after 30 min), fixed, used in others' routes, and accuracy (entries flagged "Wrong").
+- **Contribution stats**: every change is logged. Per member: added, fixed (when a timer changes by
+  at least 2 min or the size changes), used in others' routes, and accuracy (entries flagged "Wrong").
 - **Zone panel**: tap any zone. Roads zones show a layout drawn from the game's own zone files (portal
   spots, hideout plots, camps, bosses, dungeons, resource spots), plus resources and mobs by tier.
 - **Zone pictures**: Roads zone maps are bundled in `public/zones/<zone id>.webp` and shown in the zone

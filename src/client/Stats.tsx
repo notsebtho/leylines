@@ -20,14 +20,14 @@ export function Stats() {
       {!rows ? <p className="muted">Loading…</p> : rows.length === 0 ? <p className="muted">Nobody has mapped in this window yet.</p> : (
         <table>
           <thead>
-            <tr><th>Member</th><th title="New portals mapped">Added</th><th title="Re-checked a timer in game">Verified</th>
+            <tr><th>Member</th><th title="New portals mapped">Added</th>
               <th title="Fixed someone's timer or size">Fixed</th><th title="Times others routed through their portals">Used</th>
               <th title="Entries not later flagged wrong">Accuracy</th></tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.user}>
-                <td>{r.user}</td><td>{r.added}</td><td>{r.verified}</td><td>{r.corrected}</td><td>{r.usedInRoutes}</td>
+                <td>{r.user}</td><td>{r.added}</td><td>{r.corrected}</td><td>{r.usedInRoutes}</td>
                 <td className={r.accuracy < 0.9 ? 'warn' : ''}>{Math.round(r.accuracy * 100)}%</td>
               </tr>
             ))}
