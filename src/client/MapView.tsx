@@ -18,7 +18,11 @@ interface Props {
 
 const worldLinks: [Pt, Pt][] = [];
 for (const z of zones) if (z.kind === 'world') for (const n of z.nb) {
-  if (z.id < n && worldPos.has(n)) worldLinks.push([worldPos.get(z.id)!, worldPos.get(n)!]);
+  const other = zoneById.get(n);
+  // Skip drawing cross-map Royal City <-> Outlands Portal lines (kept in z.nb for routing)
+  if (z.id < n && other && !(z.city && other.city) && worldPos.has(n)) {
+    worldLinks.push([worldPos.get(z.id)!, worldPos.get(n)!]);
+  }
 }
 const SIZE_CLASS = { 2: 's2', 7: 's7', 20: 's20' } as const;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseLine, parseTime } from './parse';
-import { searchZones, zones } from './zones';
+import { resolveZone, searchZones, zones } from './zones';
 import { findRoute } from './route';
 import type { Connection } from './types';
 
@@ -9,17 +9,33 @@ const words = road.name.split('-').map((p) => p.slice(0, 3).toLowerCase()).join(
 
 describe('parseTime', () => {
   it.each([
-    ['4:12', 252], ['4h12', 252], ['4h12m', 252], ['412', 252], ['0:45', 45], ['45m', 45], ['3h', 180],
+    ['4:12', 252], ['4h12', 252], ['4h12m', 252], ['4h 12m', 252], ['412', 252], ['0:45', 45], ['45m', 45], ['3h', 180],
   ])('%s', (s, m) => expect(parseTime(s)).toBe(m));
   it('rejects junk', () => { expect(parseTime('qii')).toBeNull(); expect(parseTime('7')).toBeNull(); });
 });
 
-describe('zone search', () => {
+describe('zone search & resolution', () => {
+  it('excludes tutorial zones', () => {
+    const names = new Set(zones.map((z) => z.name));
+    expect(names.has('Forgotten Woods')).toBe(false);
+    expect(names.has('Mountain Fort')).toBe(false);
+    expect(names.has('The Cove')).toBe(false);
+  });
   it('finds a Roads zone from the start of each part', () => {
     expect(searchZones(words)[0].name).toBe(road.name);
   });
   it('finds world zones by prefix', () => {
     expect(searchZones('thetf')[0].name).toMatch(/^Thetford/);
+  });
+  it('resolves zones by ID, exact name, prefix, or minor OCR typo', () => {
+    expect(resolveZone(road.id)).toEqual({ zone: road });
+    expect(resolveZone(road.id.toLowerCase())).toEqual({ zone: road });
+    expect(resolveZone(road.name)).toEqual({ zone: road });
+    expect(resolveZone('Thetford')).toMatchObject({ zone: { name: 'Thetford' } });
+    // 1-char typo in a long Roads zone name
+    const typo = road.name.slice(0, -1) + (road.name.endsWith('z') ? 'a' : 'z');
+    expect(resolveZone(typo)).toEqual({ zone: road });
+    expect('error' in resolveZone('NotARealZoneXYZ')).toBe(true);
   });
 });
 

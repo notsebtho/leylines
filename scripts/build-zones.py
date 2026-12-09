@@ -4,6 +4,7 @@ src, out = sys.argv[1], sys.argv[2]
 cl = json.load(open(src))['world']['clusters']['cluster']
 def kind(t):
     if t.startswith('TUNNEL_'): return 'road'
+    if 'TUTORIAL' in t: return None
     if t.startswith(('OPENPVP_', 'SAFEAREA', 'STARTAREA', 'PASSAGE_', 'PLAYERCITY_')): return 'world'
     return None
 def color(t):

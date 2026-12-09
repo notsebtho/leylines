@@ -17,6 +17,7 @@ export interface AuthConfig {
   authMode: 'discord' | 'dev';
   clientId: string;
   clientSecret: string;
+  apiKey: string;
   publicUrl: string;
   redirectUri: string;
   guildId: string;
@@ -35,6 +36,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
     authMode: (clientId && clientSecret) || isProd ? 'discord' : 'dev',
     clientId,
     clientSecret,
+    apiKey: env.API_KEY?.trim() || '',
     publicUrl: (env.PUBLIC_URL?.trim() || '').replace(/\/$/, ''),
     redirectUri: env.DISCORD_REDIRECT_URI?.trim() || '',
     guildId: env.DISCORD_GUILD_ID?.trim() || '',
@@ -161,6 +163,17 @@ async function discordGet<T>(path: string, accessToken: string): Promise<{ statu
   return { status: res.status, data: (await res.json()) as T };
 }
 
+function extractApiKey(req: FastifyRequest): string | null {
+  const direct = req.headers['x-api-key'];
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const authz = req.headers.authorization;
+  if (typeof authz === 'string') {
+    const m = authz.match(/^Bearer\s+(.+)$/i);
+    if (m?.[1]?.trim()) return m[1].trim();
+  }
+  return null;
+}
+
 export function createAuth(db: Db, cfg: AuthConfig) {
   const resolveSessionUser = (req: FastifyRequest): UserRecord | null => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
@@ -183,8 +196,14 @@ export function createAuth(db: Db, cfg: AuthConfig) {
     return { user: toAuthUser(u, access, canUserSetHome(access, cfg, rules)) };
   };
 
+  const isApiKeyRequest = (req: FastifyRequest): boolean => {
+    const provided = extractApiKey(req);
+    return Boolean(provided && cfg.apiKey && safeEqual(provided, cfg.apiKey));
+  };
+
   /**
    * Require authentication and minimum access level for a map route.
+   * Supports API_KEY via `Authorization: Bearer <key>` or `x-api-key: <key>` (grants edit access).
    * Returns null after sending a 401/403 response if unauthorized.
    */
   const requireMapAccess = (
@@ -193,6 +212,18 @@ export function createAuth(db: Db, cfg: AuthConfig) {
     mapId: string,
     required: Exclude<AccessLevel, 'none'>,
   ): AuthUser | null => {
+    const providedKey = extractApiKey(req);
+    if (providedKey !== null) {
+      if (!cfg.apiKey || !safeEqual(providedKey, cfg.apiKey)) {
+        reply.code(401).send({ error: 'Invalid API key' });
+        return null;
+      }
+      if (!hasAccess('edit', required)) {
+        reply.code(403).send({ error: 'Admin access required' });
+        return null;
+      }
+      return { id: 'api', username: 'api', discordName: 'API', ign: null, displayName: 'API', avatarUrl: null, access: 'edit', canSetHome: false };
+    }
     if (cfg.authMode === 'dev') {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       // In dev mode, allow read-only GET/stream without a name so the UI loads like before; writes require a name.
@@ -336,5 +367,5 @@ export function createAuth(db: Db, cfg: AuthConfig) {
     });
   };
 
-  return { cfg, requireMapAccess, registerRoutes };
+  return { cfg, isApiKeyRequest, requireMapAccess, registerRoutes };
 }

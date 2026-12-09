@@ -67,3 +67,67 @@ export function searchZones(query: string, opts: { kind?: Zone['kind']; limit?: 
     .slice(0, limit)
     .map((r) => r.x.zone);
 }
+
+const zoneByUpperId = new Map(zones.map((z) => [z.id.toUpperCase(), z]));
+const zoneByFullName = new Map(index.map((x) => [x.full, x.zone]));
+
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = a[i - 1] === b[j - 1] ? prev[j - 1] : 1 + Math.min(prev[j - 1], prev[j], cur[j - 1]);
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * Resolve a zone from an ID ("TNL-183") or name ("Qiient-Al-Nusom", "Thetford", or minor OCR typo).
+ * Returns either the matched zone or an error message explaining why it failed/was ambiguous.
+ */
+export function resolveZone(input: string): { zone: Zone } | { error: string } {
+  const raw = input.trim();
+  if (!raw) return { error: 'Missing zone name or ID' };
+
+  const byId = zoneById.get(raw) ?? zoneByUpperId.get(raw.toUpperCase());
+  if (byId) return { zone: byId };
+
+  const full = norm(raw).replace(/[\s-]+/g, '');
+  const exact = zoneByFullName.get(full);
+  if (exact) return { zone: exact };
+
+  const scored = index
+    .map((x) => ({ z: x.zone, s: scoreZone(raw, x) }))
+    .filter((r) => r.s >= 400)
+    .sort((a, b) => b.s - a.s || a.z.name.localeCompare(b.z.name));
+  if (scored.length === 1 || (scored.length > 1 && scored[0].s > scored[1].s)) {
+    return { zone: scored[0].z };
+  }
+  if (scored.length > 1) {
+    return { error: `Ambiguous zone "${raw}": ${scored.slice(0, 4).map((r) => r.z.name).join(', ')}` };
+  }
+
+  // Fallback for minor 1-2 character OCR typos on full zone names
+  if (full.length >= 6) {
+    const maxDist = full.length >= 10 ? 2 : 1;
+    const fuzzy = index
+      .map((x) => ({ z: x.zone, d: editDistance(full, x.full, maxDist) }))
+      .filter((r) => r.d <= maxDist)
+      .sort((a, b) => a.d - b.d || a.z.name.localeCompare(b.z.name));
+    if (fuzzy.length === 1 || (fuzzy.length > 1 && fuzzy[0].d < fuzzy[1].d)) {
+      return { zone: fuzzy[0].z };
+    }
+    if (fuzzy.length > 1) {
+      return { error: `Ambiguous zone "${raw}": ${fuzzy.slice(0, 4).map((r) => r.z.name).join(', ')}` };
+    }
+  }
+
+  return { error: `Unknown zone "${raw}"` };
+}

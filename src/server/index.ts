@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { openDb } from './db';
 import { createAuth, loadAuthConfig } from './auth';
-import { zoneById } from '../shared/zones';
-import { SIZES, type PortalSize } from '../shared/parse';
+import { resolveZone, zoneById } from '../shared/zones';
+import { DEFAULT_SIZE, parseTime, SIZES, type PortalSize } from '../shared/parse';
 import type { DeleteReason, NewConnection } from '../shared/types';
 
 // Load local env files if present (real env vars take precedence when loadEnvFile skips existing keys; load .env.local then .env)
@@ -68,6 +68,108 @@ app.post<{ Params: { map: string }; Body: NewConnection }>('/api/maps/:map/conne
   if (res.result !== 'unchanged') broadcast(map, { type: 'upsert', conn: res.conn });
   return res;
 });
+
+interface BulkItem {
+  from?: string;
+  to?: string;
+  size?: number | string;
+  minutesLeft?: number | string;
+  timeLeft?: string | number;
+  seenMinutesAgo?: number | string;
+}
+
+interface BulkBody {
+  connections?: BulkItem[];
+  portals?: BulkItem[];
+  seenMinutesAgo?: number | string;
+  user?: string;
+  dryRun?: boolean;
+}
+
+app.post<{ Params: { map: string }; Querystring: { dryRun?: string }; Body: BulkBody | BulkItem[] }>(
+  '/api/maps/:map/connections/bulk',
+  async (req, reply) => {
+    const { map } = req.params;
+    const authUser = auth.requireMapAccess(req, reply, map, 'edit');
+    if (!authUser) return;
+    if (!db.getMap(map)) return reply.code(404).send({ error: 'No such map' });
+
+    const body = req.body;
+    const items = Array.isArray(body) ? body : (body?.connections ?? body?.portals);
+    if (!Array.isArray(items) || items.length === 0) {
+      return reply.code(400).send({ error: 'Provide a non-empty array of connections (body array or { connections: [...] })' });
+    }
+    if (items.length > 200) {
+      return reply.code(400).send({ error: 'At most 200 connections per bulk request' });
+    }
+
+    const dryRun =
+      req.query.dryRun === '1' ||
+      req.query.dryRun === 'true' ||
+      (!Array.isArray(body) && Boolean(body?.dryRun));
+    const defaultSeen = !Array.isArray(body) ? Number(body?.seenMinutesAgo ?? 0) : 0;
+    const actor =
+      auth.isApiKeyRequest(req) && !Array.isArray(body) && typeof body?.user === 'string' && body.user.trim()
+        ? body.user.trim().slice(0, 40)
+        : authUser.id;
+
+    let added = 0;
+    let corrected = 0;
+    let unchanged = 0;
+    const results: { index: number; status: 'added' | 'corrected' | 'unchanged' | 'valid'; from: string; to: string; size: PortalSize; minutesLeft: number; conn?: unknown }[] = [];
+    const errors: { index: number; error: string; item: BulkItem }[] = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i] ?? {};
+      const rf = resolveZone(String(it.from ?? ''));
+      if ('error' in rf) { errors.push({ index: i, error: `from: ${rf.error}`, item: it }); continue; }
+      const rt = resolveZone(String(it.to ?? ''));
+      if ('error' in rt) { errors.push({ index: i, error: `to: ${rt.error}`, item: it }); continue; }
+      const from = rf.zone;
+      const to = rt.zone;
+      if (from.id === to.id) { errors.push({ index: i, error: 'Pick two different zones', item: it }); continue; }
+      if (from.kind === 'world' && to.kind === 'world') {
+        errors.push({ index: i, error: 'At least one side must be a Roads zone', item: it });
+        continue;
+      }
+
+      const rawSize = it.size === undefined || it.size === '' ? DEFAULT_SIZE : Number(it.size);
+      if (!SIZES.includes(rawSize as PortalSize)) {
+        errors.push({ index: i, error: 'Size must be 2, 7 or 20', item: it });
+        continue;
+      }
+      const size = rawSize as PortalSize;
+
+      let minutes: number | null = null;
+      if (it.minutesLeft !== undefined && it.minutesLeft !== '') {
+        minutes = Number(it.minutesLeft);
+      } else if (typeof it.timeLeft === 'number') {
+        minutes = it.timeLeft;
+      } else if (typeof it.timeLeft === 'string') {
+        minutes = parseTime(it.timeLeft);
+      }
+      if (minutes === null || !Number.isFinite(minutes) || !(minutes > 0 && minutes <= 24 * 60)) {
+        errors.push({ index: i, error: 'Provide minutesLeft (1–1440) or timeLeft (e.g. "4:12", "4h 12m", "52m")', item: it });
+        continue;
+      }
+
+      const seen = Math.max(0, Math.min(60, Number(it.seenMinutesAgo ?? defaultSeen ?? 0) || 0));
+      if (dryRun) {
+        results.push({ index: i, status: 'valid', from: from.name, to: to.name, size, minutesLeft: minutes });
+        continue;
+      }
+
+      const res = db.upsert(map, actor, { from: from.id, to: to.id, size, minutesLeft: minutes, seenMinutesAgo: seen });
+      if (res.result !== 'unchanged') broadcast(map, { type: 'upsert', conn: res.conn });
+      if (res.result === 'added') added++;
+      else if (res.result === 'corrected') corrected++;
+      else unchanged++;
+      results.push({ index: i, status: res.result, from: from.name, to: to.name, size, minutesLeft: minutes, conn: res.conn });
+    }
+
+    return { dryRun, added, corrected, unchanged, failed: errors.length, results, errors };
+  },
+);
 
 app.delete<{ Params: { map: string; id: string }; Querystring: { reason?: DeleteReason } }>(
   '/api/maps/:map/connections/:id',

@@ -10,7 +10,7 @@ export const DEFAULT_SIZE: PortalSize = 7;
  */
 export function parseTime(s: string): number | null {
   const t = s.trim().toLowerCase();
-  let m = t.match(/^(\d{1,2})[:h](\d{1,2})m?$/);
+  let m = t.match(/^(\d{1,2})[:h]\s*(\d{1,2})m?$/);
   if (m) return +m[1] * 60 + +m[2];
   m = t.match(/^(\d{1,2})h$/);
   if (m) return +m[1] * 60;

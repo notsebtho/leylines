@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canUserSetHome, evaluateAccess, loadAuthConfig, parseCookies } from './auth';
+import { canUserSetHome, createAuth, evaluateAccess, loadAuthConfig, parseCookies } from './auth';
 import { openDb, type UserRecord } from './db';
 
 const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
@@ -57,6 +57,33 @@ describe('access evaluation', () => {
 
   it('parses cookies cleanly', () => {
     expect(parseCookies('a=1; leylines_session=abc%20123; empty=')).toEqual({ a: '1', leylines_session: 'abc 123', empty: '' });
+  });
+
+  it('authenticates API_KEY for view/edit but blocks invalid keys and admin actions', () => {
+    const db = openDb(':memory:');
+    const cfg = loadAuthConfig({ NODE_ENV: 'production', API_KEY: 'super-secret-key' });
+    const auth = createAuth(db, cfg);
+    const makeReply = () => {
+      const r: any = { statusCode: 200, payload: null, code(c: number) { this.statusCode = c; return this; }, send(p: any) { this.payload = p; return this; } };
+      return r;
+    };
+
+    const rOk = makeReply();
+    const u1 = auth.requireMapAccess({ headers: { authorization: 'Bearer super-secret-key' } } as any, rOk, 'main', 'edit');
+    expect(u1?.access).toBe('edit');
+    expect(rOk.statusCode).toBe(200);
+
+    const rHeader = makeReply();
+    const u2 = auth.requireMapAccess({ headers: { 'x-api-key': 'super-secret-key' } } as any, rHeader, 'main', 'view');
+    expect(u2?.access).toBe('edit');
+
+    const rBad = makeReply();
+    expect(auth.requireMapAccess({ headers: { authorization: 'Bearer wrong' } } as any, rBad, 'main', 'edit')).toBeNull();
+    expect(rBad.statusCode).toBe(401);
+
+    const rAdmin = makeReply();
+    expect(auth.requireMapAccess({ headers: { 'x-api-key': 'super-secret-key' } } as any, rAdmin, 'main', 'admin')).toBeNull();
+    expect(rAdmin.statusCode).toBe(403);
   });
 });
 

@@ -50,6 +50,27 @@ from https://discord.com/developers/applications:
 - In local dev (`NODE_ENV !== 'production'`), leaving `DISCORD_CLIENT_ID` unset falls back to a local
   display-name input in Settings.
 
+## Bulk import API
+
+Set `API_KEY` in `.env` (e.g. `openssl rand -hex 32`) to import portals in bulk via
+`POST /api/maps/main/connections/bulk` using `Authorization: Bearer <API_KEY>` (or `x-api-key`).
+Zones can be given as game IDs or names (minor typos are fuzzy-matched), `size` defaults to `7`,
+and timers accept `minutesLeft` or `timeLeft` (`"4:12"`, `"4h 12m"`, `"52m"`). Add `?dryRun=1` to
+preview name resolution without writing.
+
+```bash
+curl -X POST https://leylines.rest/api/maps/main/connections/bulk \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "seenMinutesAgo": 2,
+    "connections": [
+      { "from": "Thetford", "to": "Qiient-Al-Nusom", "timeLeft": "4h 12m", "size": 7 },
+      { "from": "Qiient-Al-Nusom", "to": "TNL-001", "minutesLeft": 95, "size": 20 }
+    ]
+  }'
+```
+
 ## Zone data
 
 `data/zones.json` and `data/zone-details.json` are built from the static game-file dumps at
