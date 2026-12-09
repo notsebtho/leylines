@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { parseLine, parseTime } from './parse';
+import { searchZones, zones } from './zones';
+import { findRoute } from './route';
+import type { Connection } from './types';
+
+const road = zones.find((z) => z.kind === 'road')!;
+const words = road.name.split('-').map((p) => p.slice(0, 3).toLowerCase()).join(' ');
+
+describe('parseTime', () => {
+  it.each([
+    ['4:12', 252], ['4h12', 252], ['4h12m', 252], ['412', 252], ['0:45', 45], ['45m', 45], ['3h', 180],
+  ])('%s', (s, m) => expect(parseTime(s)).toBe(m));
+  it('rejects junk', () => { expect(parseTime('qii')).toBeNull(); expect(parseTime('7')).toBeNull(); });
+});
+
+describe('zone search', () => {
+  it('finds a Roads zone from the start of each part', () => {
+    expect(searchZones(words)[0].name).toBe(road.name);
+  });
+  it('finds world zones by prefix', () => {
+    expect(searchZones('thetf')[0].name).toMatch(/^Thetford/);
+  });
+});
+
+describe('parseLine', () => {
+  it('defaults size to 7', () => {
+    const p = parseLine(`${words} 4:12`);
+    expect(p).toMatchObject({ minutes: 252, size: 7 });
+    expect(p.error).toBeUndefined();
+    expect(p.to?.name).toBe(road.name);
+  });
+  it('takes an explicit size', () => expect(parseLine(`${words} 4:12 20`).size).toBe(20));
+  it('takes an explicit from', () => {
+    const p = parseLine(`thetford > ${words} 1:05 2`);
+    expect(p.from?.name).toMatch(/^Thetford/);
+    expect(p).toMatchObject({ minutes: 65, size: 2 });
+  });
+  it('asks for a time when missing', () => expect(parseLine(words).error).toMatch(/time/));
+});
+
+describe('findRoute', () => {
+  const thet = searchZones('thetford', { kind: 'world' })[0];
+  const lym = searchZones('lymhurst', { kind: 'world' })[0];
+  it('routes over the world map', () => {
+    const r = findRoute(thet.id, lym.id, []);
+    expect(r?.[0].zone.id).toBe(thet.id);
+    expect(r?.at(-1)?.zone.id).toBe(lym.id);
+  });
+  it('uses a portal shortcut when open, skips it when it closes too soon', () => {
+    const now = Date.now();
+    const mk = (id: number, from: string, to: string, mins: number): Connection =>
+      ({ id, from, to, size: 7, expiresAt: now + mins * 60_000, createdBy: 'a', createdAt: now, updatedAt: now });
+    const baseline = findRoute(thet.id, lym.id, [])!.length;
+    const open = [mk(1, thet.id, road.id, 120), mk(2, road.id, lym.id, 120)];
+    const r = findRoute(thet.id, lym.id, open, { now })!;
+    expect(r.length).toBeLessThan(baseline);
+    expect(r.some((s) => s.via)).toBe(true);
+    const closing = [mk(1, thet.id, road.id, 120), mk(2, road.id, lym.id, 1)];
+    expect(findRoute(thet.id, lym.id, closing, { now })!.some((s) => s.via?.id === 2)).toBe(false);
+  });
+});

@@ -1,0 +1,63 @@
+import { useEffect, useState } from 'react';
+import type { Zone } from '../shared/zones';
+import { findRoute, type RouteStep } from '../shared/route';
+import type { Connection } from '../shared/types';
+import { formatMinutes } from '../shared/parse';
+import { ZonePicker } from './ZonePicker';
+import { ZoneBadge } from './ZoneBadge';
+import { api } from './api';
+
+interface Props {
+  conns: Connection[];
+  start: Zone | null;
+  /** Set from elsewhere (a zone's "Route here"); `n` changes on each request. */
+  target: { zone: Zone; n: number } | null;
+  onRoute: (r: RouteStep[] | null) => void;
+  now: number;
+}
+
+export function RoutePanel({ conns, start, target, onRoute, now }: Props) {
+  const [from, setFrom] = useState<Zone | null>(start);
+  const [to, setTo] = useState<Zone | null>(target?.zone ?? null);
+  useEffect(() => { if (target) setTo(target.zone); }, [target]);
+  const [avoid, setAvoid] = useState(true);
+  const [route, setRoute] = useState<RouteStep[] | null>(null);
+  const [taken, setTaken] = useState(false);
+  useEffect(() => { if (!from && start) setFrom(start); }, [start]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const r = from && to ? findRoute(from.id, to.id, conns, avoid ? { now } : { now, redPenalty: 1, blackPenalty: 1 }) : null;
+    setRoute(r);
+    onRoute(r);
+    setTaken(false);
+  }, [from, to, conns, avoid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const portals = route?.filter((s) => s.via) ?? [];
+  return (
+    <div className="entry">
+      <ZonePicker label="From" value={from} onChange={setFrom} />
+      <ZonePicker label="To" value={to} onChange={setTo} placeholder="Anywhere: cities, zones, Roads" />
+      <label className="check"><input type="checkbox" checked={avoid} onChange={(e) => setAvoid(e.target.checked)} /> Prefer safer zones</label>
+      {from && to && !route && <p className="err">No route with the portals mapped right now.</p>}
+      {route && (
+        <>
+          <p className="muted">{route.length - 1} jumps, about {formatMinutes(route.at(-1)!.eta)}, {portals.length} Roads portal{portals.length === 1 ? '' : 's'}</p>
+          <ol className="steps">
+            {route.map((s, i) => (
+              <li key={i}>
+                <ZoneBadge zone={s.zone} compact />
+                {s.via && <small> via portal, {formatMinutes((s.via.expiresAt - now) / 60_000)} left</small>}
+              </li>
+            ))}
+          </ol>
+          {portals.length > 0 && (
+            <button className="secondary" disabled={taken}
+              onClick={async () => { await api.routeUsed(portals.map((s) => s.via!.id)).catch(() => {}); setTaken(true); }}>
+              {taken ? 'Thanks, the mappers got credit' : "I'm taking this route"}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
