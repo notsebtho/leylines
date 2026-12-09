@@ -27,6 +27,19 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
+      - name: Probe SSH ports (diagnostic)
+        continue-on-error: true
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          for p in 22 22022; do
+            if timeout 8 bash -c "exec 3<>/dev/tcp/$HOST/$p && head -c 60 <&3" 2>&1; then
+              echo "port $p: OPEN"
+            else
+              echo "port $p: no answer"
+            fi
+          done
+
       - name: Run deploy/update.sh on the droplet
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -35,6 +48,6 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
           chmod 600 ~/.ssh/deploy
-          ssh-keyscan -p 22022 -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -T 10 -p 22022 -H "$HOST" >> ~/.ssh/known_hosts
           # The key is restricted on the droplet to running deploy/update.sh only.
-          ssh -p 22022 -i ~/.ssh/deploy -o IdentitiesOnly=yes "root@$HOST"
+          ssh -p 22022 -i ~/.ssh/deploy -o IdentitiesOnly=yes -o ConnectTimeout=15 "root@$HOST"
