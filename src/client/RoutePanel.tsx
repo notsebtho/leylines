@@ -13,10 +13,11 @@ interface Props {
   /** Set from elsewhere (a zone's "Route here"); `n` changes on each request. */
   target: { zone: Zone; n: number } | null;
   onRoute: (r: RouteStep[] | null) => void;
+  onTakeRoute?: (r: RouteStep[]) => void;
   now: number;
 }
 
-export function RoutePanel({ conns, start, target, onRoute, now }: Props) {
+export function RoutePanel({ conns, start, target, onRoute, onTakeRoute, now }: Props) {
   const [from, setFrom] = useState<Zone | null>(start);
   const [to, setTo] = useState<Zone | null>(target?.zone ?? null);
   useEffect(() => { if (target) setTo(target.zone); }, [target]);
@@ -50,10 +51,14 @@ export function RoutePanel({ conns, start, target, onRoute, now }: Props) {
               </li>
             ))}
           </ol>
-          {portals.length > 0 && (
+          {route.length > 1 && (
             <button className="secondary" disabled={taken}
-              onClick={async () => { await api.routeUsed(portals.map((s) => s.via!.id)).catch(() => {}); setTaken(true); }}>
-              {taken ? 'Thanks, the mappers got credit' : "I'm taking this route"}
+              onClick={async () => {
+                if (portals.length > 0) await api.routeUsed(portals.map((s) => s.via!.id)).catch(() => {});
+                onTakeRoute?.(route);
+                setTaken(true);
+              }}>
+              {taken ? 'Route pinned on map' : "I'm taking this route"}
             </button>
           )}
         </>

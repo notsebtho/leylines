@@ -13,6 +13,7 @@ import {
 } from './roadLayout';
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 import { formatExactRemaining, getEdgeVisual } from './edgeStyle';
+import { ROYAL_CITIES, RoyalCityGlyph } from './RoyalCityIcon';
 
 interface Props {
   conns: Connection[];
@@ -30,6 +31,8 @@ interface Props {
   onJumpToZone: (z: Zone) => void;
   onCenterMe: () => void;
   onCenterHome: () => void;
+  onClearRoute?: () => void;
+  onRouteAnchors?: (anchors: Map<string, Pt>) => void;
 }
 
 const COLLAPSE_ZOOM = 0.72;
@@ -67,6 +70,8 @@ export function RoadGraph({
   onJumpToZone,
   onCenterMe,
   onCenterHome,
+  onClearRoute,
+  onRouteAnchors,
 }: Props) {
   const extraHubs = useMemo(
     () => (home && zoneById.get(home)?.kind === 'road' ? [home] : []),
@@ -207,6 +212,22 @@ export function RoadGraph({
     });
   };
 
+  // Highlighted nodes / connections from hover or active route (only nodes actually traversed via Roads in Panel A)
+  const routeNodeIds = useMemo(() => {
+    const s = new Set<string>();
+    if (!route || route.length === 0) return s;
+    for (let i = 1; i < route.length; i++) {
+      if (route[i].via) {
+        s.add(route[i - 1].zone.id);
+        s.add(route[i].zone.id);
+      }
+    }
+    if (route[0].zone.kind === 'road') s.add(route[0].zone.id);
+    if (route[route.length - 1].zone.kind === 'road') s.add(route[route.length - 1].zone.id);
+    return s;
+  }, [route]);
+  const routeConnIds = useMemo(() => new Set(route?.flatMap((s) => (s.via ? [s.via.id] : []))), [route]);
+
   // Determine which hubs have their dead-end exits collapsed
   const collapsedHubs = useMemo(() => {
     const set = new Set<string>();
@@ -214,18 +235,48 @@ export function RoadGraph({
     for (const [hub, exits] of graph.exitsByHub) {
       if (exits.length === 0) continue;
       if (expandedHubs.has(hub)) continue;
-      // Keep exits expanded if one of them is currently selected, hovered, or on the active route
+      // Keep exits expanded if one of them is currently selected, hovered, current, or on the active route
       const hasPinnedInterest = exits.some(
-        (e) => e === selected?.id || e === hoveredNodeId || e === current?.id,
+        (e) => e === selected?.id || e === hoveredNodeId || e === current?.id || routeNodeIds.has(e),
       );
       if (!hasPinnedInterest) set.add(hub);
     }
     return set;
-  }, [isSmallGraph, zoomLevel, graph.exitsByHub, expandedHubs, selected?.id, hoveredNodeId, current?.id]);
+  }, [isSmallGraph, zoomLevel, graph.exitsByHub, expandedHubs, selected?.id, hoveredNodeId, current?.id, routeNodeIds]);
 
-  // Highlighted nodes / connections from hover or active route
-  const routeNodeIds = useMemo(() => new Set(route?.map((s) => s.zone.id)), [route]);
-  const routeConnIds = useMemo(() => new Set(route?.flatMap((s) => (s.via ? [s.via.id] : []))), [route]);
+  // Actual portal segments traced along Panel A (only consecutive steps linked by a Roads portal)
+  const routeSegments = useMemo(() => {
+    if (!route || route.length < 2) return [];
+    const segs: { a: Pt; b: Pt; key: string }[] = [];
+    for (let i = 1; i < route.length; i++) {
+      if (!route[i].via) continue;
+      const pa = layout.pos.get(route[i - 1].zone.id);
+      const pb = layout.pos.get(route[i].zone.id);
+      if (pa && pb) segs.push({ a: pa, b: pb, key: `${i}-${route[i - 1].zone.id}-${route[i].zone.id}` });
+    }
+    return segs;
+  }, [route, layout.pos]);
+
+  // Report viewport client coordinates of visible route nodes so the workspace overlay can bridge across the split
+  useEffect(() => {
+    if (!onRouteAnchors) return;
+    const map = new Map<string, Pt>();
+    const el = svgRef.current;
+    if (el && route && route.length > 0) {
+      const rect = el.getBoundingClientRect();
+      for (const step of route) {
+        const p = layout.pos.get(step.zone.id);
+        if (!p) continue;
+        const pa = layout.exitParent.get(step.zone.id);
+        if (pa && collapsedHubs.has(pa)) continue;
+        const sp = toScreen(p);
+        if (sp.x >= 0 && sp.x <= px.w && sp.y >= 0 && sp.y <= px.h) {
+          map.set(step.zone.id, { x: rect.left + sp.x, y: rect.top + sp.y });
+        }
+      }
+    }
+    onRouteAnchors(map);
+  }, [route, layout.pos, layout.exitParent, collapsedHubs, view, px, onRouteAnchors]); // eslint-disable-line react-hooks/exhaustive-deps
   const hoveredConn = useMemo(
     () => (hoveredConnId != null ? conns.find((c) => c.id === hoveredConnId) ?? null : null),
     [hoveredConnId, conns],
@@ -353,8 +404,11 @@ export function RoadGraph({
       if (c) { seen.add(id); ordered.push(c); }
     };
 
-    // 1. Selected
+    // 1. Selected + route waypoints
     push(selected?.id);
+    if (route) {
+      for (const step of route) push(step.zone.id);
+    }
 
     // 2. Local hubs (sorted by hop distance, then degree)
     const localHubs = graph.hubs
@@ -485,12 +539,16 @@ export function RoadGraph({
           panDrag.current = null;
         }}
       >
-        {/* Route highlight under edges */}
-        {route && route.length > 1 && (
-          <polyline
-            className="route"
-            points={route.map((s) => layout.pos.get(s.zone.id)).filter(Boolean).map((p) => `${p!.x},${p!.y}`).join(' ')}
-          />
+        {/* Active route trace along Roads portals */}
+        {routeSegments.length > 0 && (
+          <g className="route-trace">
+            {routeSegments.map((s) => (
+              <g key={s.key}>
+                <line className="route-glow" x1={s.a.x} y1={s.a.y} x2={s.b.x} y2={s.b.y} />
+                <line className="route-core" x1={s.a.x} y1={s.a.y} x2={s.b.x} y2={s.b.y} />
+              </g>
+            ))}
+          </g>
         )}
 
         {/* Edges (NO timer text on edges; size = blue/yellow, time = opacity/thickness/amber warning) */}
@@ -554,13 +612,15 @@ export function RoadGraph({
             const isHighlighted = highlightedNodes.has(id);
             const isCollapsed = collapsedHubs.has(id);
             const isPinned = layout.pinned.has(id);
+            const isOnRoute = routeNodeIds.has(id);
+            const royal = ROYAL_CITIES.get(id);
 
             return (
               <g
                 key={id}
                 data-node-id={id}
                 data-role={meta.role}
-                className={`rnode ${meta.role} ${meta.dimmed ? 'dim' : ''} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''}`}
+                className={`rnode ${meta.role} ${meta.dimmed ? 'dim' : ''} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''}`}
                 transform={`translate(${p.x},${p.y})`}
                 onPointerEnter={() => { onHoverConn(null); onHoverNode(id); }}
                 onPointerLeave={() => onHoverNode(null)}
@@ -573,15 +633,15 @@ export function RoadGraph({
                 <circle className="hit" r={Math.max(12, meta.radiusPx + 6) / ppu} />
                 {meta.role === 'hub' ? (
                   <>
-                    {(isSelected || isHighlighted) && (
+                    {(isSelected || isHighlighted || isOnRoute) && (
                       <rect
-                        x={-(rMap * 1.45)}
-                        y={-(rMap * 1.45)}
-                        width={rMap * 2.9}
-                        height={rMap * 2.9}
+                        x={-(rMap * 1.48)}
+                        y={-(rMap * 1.48)}
+                        width={rMap * 2.96}
+                        height={rMap * 2.96}
                         rx={rMap * 0.55}
                         fill="none"
-                        stroke={isSelected ? '#f8fafc' : '#93c5fd'}
+                        stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
                         strokeWidth={2}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -602,13 +662,26 @@ export function RoadGraph({
                       <circle r={rMap * 0.28} fill="#14161a" />
                     )}
                   </>
+                ) : royal ? (
+                  <>
+                    {(isSelected || isHighlighted || isOnRoute) && (
+                      <circle
+                        r={rMap * 2.0}
+                        fill="none"
+                        stroke={isOnRoute ? '#f5d478' : '#f8fafc'}
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    <RoyalCityGlyph city={royal} r={rMap * 1.45} opacity={meta.dimmed ? 0.5 : 1} />
+                  </>
                 ) : (
                   <>
-                    {(isSelected || isHighlighted) && (
+                    {(isSelected || isHighlighted || isOnRoute) && (
                       <circle
-                        r={rMap * 1.75}
+                        r={rMap * 1.8}
                         fill="none"
-                        stroke="#f8fafc"
+                        stroke={isOnRoute ? '#f5d478' : '#f8fafc'}
                         strokeWidth={1.8}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -752,6 +825,16 @@ export function RoadGraph({
               <div className="muted small">Mapped by {tooltip.conn.createdBy}</div>
             </>
           )}
+        </div>
+      )}
+
+      {/* Active route pill */}
+      {route && route.length > 1 && (
+        <div className="route-pill">
+          <span className="route-pill-dot" />
+          <span>{route[0].zone.name} → {route[route.length - 1].zone.name}</span>
+          <small className="muted">{route.length - 1} jumps</small>
+          {onClearRoute && <button onClick={onClearRoute} title="Clear active route" aria-label="Clear route">✕</button>}
         </div>
       )}
 

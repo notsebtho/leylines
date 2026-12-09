@@ -38,6 +38,7 @@ h2 { font-size: 17px; margin: 0; } h3 { font-size: 14px; margin: 18px 0 8px; fon
 .options li.hi { background: #313641; }
 
 .badge { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.royal-badge-icon { flex: none; display: inline-block; }
 .badge b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge small { color: var(--muted); font-size: 12px; text-transform: capitalize; }
 .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
@@ -78,7 +79,7 @@ th:first-child, td:first-child { text-align: left; }
 th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 
 /* Two-panel map workspace */
-.workspace { display: grid; height: 100%; overflow: hidden; background: var(--bg); }
+.workspace { position: relative; display: grid; height: 100%; overflow: hidden; background: var(--bg); }
 .workspace.split { grid-template-columns: minmax(0, 1fr) minmax(260px, 30%); }
 .workspace.solo { grid-template-columns: 1fr; }
 
@@ -88,7 +89,22 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 
 .map { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; user-select: none; }
 .map:active { cursor: grabbing; }
-.route { fill: none; stroke: var(--accent); stroke-width: 9; vector-effect: non-scaling-stroke; stroke-opacity: .42; stroke-linejoin: round; pointer-events: none; }
+
+/* Route tracing inside Panel A, Panel B, and across the two-panel split */
+.route-glow { stroke: #f5d478; stroke-width: 10; stroke-opacity: 0.28; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.route-core { stroke: #fef08a; stroke-width: 3.2; stroke-opacity: 0.96; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.route-warp { stroke: #fef08a; stroke-width: 2.6; stroke-opacity: 0.9; stroke-dasharray: 6 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.split-route-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 6; overflow: visible; }
+.split-bridge-glow { fill: none; stroke: #f5d478; stroke-width: 7; stroke-opacity: 0.22; stroke-linecap: round; }
+.split-bridge-line { fill: none; stroke: #fef08a; stroke-width: 2.2; stroke-opacity: 0.92; stroke-dasharray: 7 5; stroke-linecap: round; }
+.split-bridge-pip { fill: #fef08a; stroke: #111318; stroke-width: 1.4; }
+.route-pill {
+  position: absolute; left: 12px; bottom: 12px; z-index: 4; display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 10px; background: #181b21f0; border: 1px solid #f5d47866; border-radius: 6px; font-size: 12.5px;
+}
+.route-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: #fef08a; box-shadow: 0 0 6px #f5d478; }
+.route-pill button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 13px; }
+.route-pill button:hover { color: var(--text); }
 
 /* Panel A: Road graph nodes & collision-free radial labels */
 .rnode { cursor: grab; }
@@ -176,8 +192,8 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .panel-b-actions button:hover { border-color: var(--accent); color: var(--text); }
 
 .continent-links line { stroke: #94a3b8; stroke-opacity: 0.1; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.cexit { cursor: pointer; }
-.cexit .hit { fill: transparent; stroke: none; }
+.cexit, .croyal { cursor: pointer; }
+.cexit .hit, .croyal .hit { fill: transparent; stroke: none; }
 
 /* Hover tooltip */
 .map-tooltip {

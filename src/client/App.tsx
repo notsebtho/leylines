@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
 import type { AuthStatus, Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import { formatMinutes } from '../shared/parse';
+import type { Pt } from './layout';
 import { api, getUser } from './api';
 import { Entry, type EntryMode } from './Entry';
 import { RoadGraph } from './RoadGraph';
@@ -57,12 +58,18 @@ export function App() {
   const [from, setFromState] = useState<Zone | null>(() => zoneById.get(store.get('rm.from') ?? '') ?? null);
   const [selected, setSelected] = useState<Zone | null>(null);
   const [route, setRoute] = useState<RouteStep[] | null>(null);
+  const [takenRoute, setTakenRoute] = useState<RouteStep[] | null>(null);
   const [routeTo, setRouteTo] = useState<{ zone: Zone; n: number } | null>(null);
   const [home, setHome] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<number | null>(null);
   const [showContinent, setShowContinent] = useState(true);
+  const [anchorsA, setAnchorsA] = useState<Map<string, Pt>>(() => new Map());
+  const [anchorsB, setAnchorsB] = useState<Map<string, Pt>>(() => new Map());
+  const workspaceRef = useRef<HTMLElement>(null);
+  const onAnchorsA = useCallback((m: Map<string, Pt>) => setAnchorsA(m), []);
+  const onAnchorsB = useCallback((m: Map<string, Pt>) => setAnchorsB(m), []);
 
   const setFrom = (z: Zone | null) => { setFromState(z); store.set('rm.from', z?.id ?? ''); };
   const center = (id: string) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }));
@@ -123,6 +130,37 @@ export function App() {
     }
   };
 
+  const activeRoute = tab === 'route' ? (route ?? takenRoute) : takenRoute;
+
+  // Cross-split bridge curves connecting each route portal exit between Panel A and Panel B
+  const splitBridges = useMemo(() => {
+    if (!showContinent || !activeRoute || activeRoute.length < 2) return [];
+    const el = workspaceRef.current;
+    if (!el) return [];
+    const rect = el.getBoundingClientRect();
+    const seen = new Set<string>();
+    const out: { id: string; x1: number; y1: number; x2: number; y2: number; d: string }[] = [];
+    for (let i = 1; i < activeRoute.length; i++) {
+      if (!activeRoute[i].via) continue;
+      for (const z of [activeRoute[i - 1].zone, activeRoute[i].zone]) {
+        if (z.kind !== 'world' || seen.has(z.id)) continue;
+        const a = anchorsA.get(z.id);
+        const b = anchorsB.get(z.id);
+        if (!a || !b) continue;
+        seen.add(z.id);
+        const x1 = a.x - rect.left;
+        const y1 = a.y - rect.top;
+        const x2 = b.x - rect.left;
+        const y2 = b.y - rect.top;
+        const dx = Math.abs(x2 - x1);
+        const bend = Math.max(48, dx * 0.36);
+        const d = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${(x1 + bend).toFixed(1)} ${y1.toFixed(1)} ${(x2 - bend).toFixed(1)} ${y2.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+        out.push({ id: z.id, x1, y1, x2, y2, d });
+      }
+    }
+    return out;
+  }, [showContinent, activeRoute, anchorsA, anchorsB]);
+
   if (!auth) {
     return (
       <div className="auth-screen">
@@ -174,8 +212,14 @@ export function App() {
   }
 
   // Active portals (live) vs visible portals (including 5-min recently expired ghost window)
-  const visibleConns = conns.filter((c) => c.expiresAt > now - GHOST_MINUTES * 60_000);
-  const live = visibleConns.filter((c) => c.expiresAt > now);
+  const visibleConns = useMemo(
+    () => conns.filter((c) => c.expiresAt > now - GHOST_MINUTES * 60_000),
+    [conns, now],
+  );
+  const live = useMemo(
+    () => visibleConns.filter((c) => c.expiresAt > now),
+    [visibleConns, now],
+  );
   const here = from ? live.filter((c) => c.from === from.id || c.to === from.id) : [];
   const homeZone = home ? zoneById.get(home) ?? null : null;
   const tabs: Tab[] = [
@@ -232,7 +276,16 @@ export function App() {
             )}
           </>
         )}
-        {activeTab === 'route' && <RoutePanel conns={live} start={from ?? homeZone} target={routeTo} onRoute={setRoute} now={now} />}
+        {activeTab === 'route' && (
+          <RoutePanel
+            conns={live}
+            start={from ?? homeZone}
+            target={routeTo}
+            onRoute={setRoute}
+            onTakeRoute={(r) => { setTakenRoute(r); setShowContinent(true); }}
+            now={now}
+          />
+        )}
         {activeTab === 'zone' && selected && (
           <ZonePanel
             zone={selected} conns={live} now={now} isHome={selected.id === home}
@@ -308,7 +361,7 @@ export function App() {
       </aside>
 
       {/* Linked two-panel map workspace: Panel A (Road graph) + Panel B (Continent reference) */}
-      <main className={`workspace ${showContinent ? 'split' : 'solo'}`}>
+      <main ref={workspaceRef} className={`workspace ${showContinent ? 'split' : 'solo'}`}>
         <div className="panel-a-wrap">
           <RoadGraph
             conns={visibleConns}
@@ -316,7 +369,7 @@ export function App() {
             home={home}
             current={from}
             selected={selected}
-            route={activeTab === 'route' ? route : null}
+            route={activeRoute}
             focus={focus}
             hoveredNodeId={hoveredNodeId}
             hoveredConnId={hoveredConnId}
@@ -324,6 +377,8 @@ export function App() {
             onHoverConn={setHoveredConnId}
             onSelectZone={openZone}
             onJumpToZone={jumpToZone}
+            onClearRoute={() => { setRoute(null); setTakenRoute(null); }}
+            onRouteAnchors={onAnchorsA}
             onCenterMe={() => {
               const target = from?.id ?? home;
               if (target) {
@@ -363,6 +418,7 @@ export function App() {
             conns={visibleConns}
             now={now}
             selected={selected}
+            route={activeRoute}
             hoveredNodeId={hoveredNodeId}
             hoveredConnId={hoveredConnId}
             onHoverNode={setHoveredNodeId}
@@ -370,7 +426,22 @@ export function App() {
               openZone(z);
               center(z.id);
             }}
+            onRouteAnchors={onAnchorsB}
           />
+        )}
+
+        {/* Route bridge lines crossing the Panel A <-> Panel B split */}
+        {splitBridges.length > 0 && (
+          <svg className="split-route-overlay" aria-hidden="true">
+            {splitBridges.map((b) => (
+              <g key={b.id} data-bridge-id={b.id}>
+                <path className="split-bridge-glow" d={b.d} />
+                <path className="split-bridge-line" d={b.d} />
+                <circle className="split-bridge-pip" cx={b.x1} cy={b.y1} r={3.5} />
+                <circle className="split-bridge-pip" cx={b.x2} cy={b.y2} r={3.5} />
+              </g>
+            ))}
+          </svg>
         )}
       </main>
     </div>

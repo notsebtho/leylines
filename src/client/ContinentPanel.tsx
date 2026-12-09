@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, zones, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
+import type { RouteStep } from '../shared/route';
 import { worldPos, type Pt } from './layout';
 import { COLOR_20, COLOR_7, COLOR_WARN, formatExactRemaining, WARN_MINUTES } from './edgeStyle';
+import { ROYAL_CITIES, RoyalCityGlyph } from './RoyalCityIcon';
 
 interface Props {
   conns: Connection[];
   now: number;
   selected: Zone | null;
+  route: RouteStep[] | null;
   hoveredNodeId: string | null;
   hoveredConnId: number | null;
   onHoverNode: (id: string | null) => void;
   onSelectZone: (z: Zone) => void;
+  onRouteAnchors?: (anchors: Map<string, Pt>) => void;
 }
 
 // Precompute world-to-world links (skipping cross-sea Royal <-> Outlands Portal lines)
@@ -35,6 +39,8 @@ const MUTED_WORLD: Record<string, string> = {
 };
 
 const WORLD_LIST = [...worldPos.entries()].map(([id, pt]) => ({ zone: zoneById.get(id)!, pt }));
+const ROYAL_LIST = WORLD_LIST.filter(({ zone }) => ROYAL_CITIES.has(zone.id));
+const NON_ROYAL_WORLD_LIST = WORLD_LIST.filter(({ zone }) => !ROYAL_CITIES.has(zone.id));
 
 // Default world bounds
 const DEFAULT_VIEW = (() => {
@@ -58,10 +64,12 @@ export function ContinentPanel({
   conns,
   now,
   selected,
+  route,
   hoveredNodeId,
   hoveredConnId,
   onHoverNode,
   onSelectZone,
+  onRouteAnchors,
 }: Props) {
   const [showLinks, setShowLinks] = useState(true);
   const [view, setView] = useState(DEFAULT_VIEW);
@@ -80,6 +88,54 @@ export function ContinentPanel({
   }, []);
 
   const ppu = Math.min(px.w / Math.max(1, view.w), px.h / Math.max(1, view.h));
+  const offX = (px.w - view.w * ppu) / 2;
+  const offY = (px.h - view.h * ppu) / 2;
+  const toScreen = (p: Pt): Pt => ({ x: offX + (p.x - view.x) * ppu, y: offY + (p.y - view.y) * ppu });
+
+  // Overland segments & world nodes traced along the active route
+  const routeWorld = useMemo(() => {
+    const segs: { a: Pt; b: Pt; isPortalWarp: boolean; key: string }[] = [];
+    const nodeIds = new Set<string>();
+    const portalTouchIds = new Set<string>();
+    if (!route || route.length === 0) return { segs, nodeIds, portalTouchIds };
+
+    for (let i = 0; i < route.length; i++) {
+      const z = route[i].zone;
+      if (worldPos.has(z.id)) nodeIds.add(z.id);
+      if (i > 0) {
+        const prev = route[i - 1].zone;
+        const pa = worldPos.get(prev.id);
+        const pb = worldPos.get(z.id);
+        if (route[i].via) {
+          // Roads portal transition touching a world zone
+          if (pa) portalTouchIds.add(prev.id);
+          if (pb) portalTouchIds.add(z.id);
+        } else if (pa && pb) {
+          segs.push({ a: pa, b: pb, isPortalWarp: Boolean(prev.city && z.city), key: `${i}-${prev.id}-${z.id}` });
+        }
+      }
+    }
+    return { segs, nodeIds, portalTouchIds };
+  }, [route]);
+
+  // Report viewport client coordinates of visible route world zones for cross-split bridge lines
+  useEffect(() => {
+    if (!onRouteAnchors) return;
+    const map = new Map<string, Pt>();
+    const el = svgRef.current;
+    if (el && route && route.length > 0) {
+      const rect = el.getBoundingClientRect();
+      for (const id of routeWorld.nodeIds) {
+        const pt = worldPos.get(id);
+        if (!pt) continue;
+        const sp = toScreen(pt);
+        if (sp.x >= 0 && sp.x <= px.w && sp.y >= 0 && sp.y <= px.h) {
+          map.set(id, { x: rect.left + sp.x, y: rect.top + sp.y });
+        }
+      }
+    }
+    onRouteAnchors(map);
+  }, [route, routeWorld.nodeIds, view, px, onRouteAnchors]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Active world exits (ONLY world zones touched by an active portal — no road lines)
   const exits = useMemo(() => {
@@ -149,6 +205,7 @@ export function ContinentPanel({
   };
 
   const hoveredExit = hoveredNodeId ? exits.get(hoveredNodeId) ?? null : null;
+  const hoveredRoyal = hoveredNodeId && !hoveredExit && ROYAL_CITIES.has(hoveredNodeId) ? zoneById.get(hoveredNodeId) ?? null : null;
 
   return (
     <div
@@ -202,7 +259,7 @@ export function ContinentPanel({
 
         {/* Dimmed continent zone dots (~40% opacity, desaturated zone colors) */}
         <g className="continent-dots">
-          {WORLD_LIST.map(({ zone, pt }) => (
+          {NON_ROYAL_WORLD_LIST.map(({ zone, pt }) => (
             <circle
               key={zone.id}
               cx={pt.x}
@@ -214,13 +271,103 @@ export function ContinentPanel({
           ))}
         </g>
 
+        {/* Active route overland trace on the continent */}
+        {routeWorld.segs.length > 0 && (
+          <g className="continent-route">
+            {routeWorld.segs.map((s) => {
+              if (s.isPortalWarp) {
+                const mx = (s.a.x + s.b.x) / 2;
+                const my = (s.a.y + s.b.y) / 2;
+                const dx = s.b.x - s.a.x;
+                const dy = s.b.y - s.a.y;
+                const cx = mx - dy * 0.14;
+                const cy = my + dx * 0.14;
+                const d = `M${s.a.x} ${s.a.y} Q${cx} ${cy} ${s.b.x} ${s.b.y}`;
+                return (
+                  <g key={s.key}>
+                    <path className="route-glow" d={d} fill="none" />
+                    <path className="route-warp" d={d} fill="none" />
+                  </g>
+                );
+              }
+              return (
+                <g key={s.key}>
+                  <line className="route-glow" x1={s.a.x} y1={s.a.y} x2={s.b.x} y2={s.b.y} />
+                  <line className="route-core" x1={s.a.x} y1={s.a.y} x2={s.b.x} y2={s.b.y} />
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* World waypoints along the active route */}
+        {routeWorld.nodeIds.size > 0 && (
+          <g className="continent-route-nodes">
+            {[...routeWorld.nodeIds].map((id) => {
+              const pt = worldPos.get(id)!;
+              const isTouch = routeWorld.portalTouchIds.has(id);
+              const isEnd = route && (route[0].zone.id === id || route[route.length - 1].zone.id === id);
+              return (
+                <circle
+                  key={id}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={(isTouch || isEnd ? 5.5 : 3.2) / ppu}
+                  fill={isEnd ? '#fef3c7' : '#f5d478'}
+                  stroke="#111318"
+                  strokeWidth={1.3}
+                  vectorEffect="non-scaling-stroke"
+                />
+              );
+            })}
+          </g>
+        )}
+
+        {/* Six Royal Cities with faction-coloured crown icons */}
+        <g className="continent-royals">
+          {ROYAL_LIST.map(({ zone, pt }) => {
+            const royal = ROYAL_CITIES.get(zone.id)!;
+            const isHi = hoveredNodeId === zone.id || highlightedExits.has(zone.id);
+            const isSel = selected?.id === zone.id || selectedExits.has(zone.id);
+            const isOnRoute = routeWorld.nodeIds.has(zone.id);
+            const r = (isHi || isSel || isOnRoute ? 9.5 : 7.5) / ppu;
+            return (
+              <g
+                key={zone.id}
+                data-royal-id={zone.id}
+                className={`croyal ${isHi ? 'hi' : ''} ${isSel ? 'sel' : ''}`}
+                transform={`translate(${pt.x},${pt.y})`}
+                onPointerEnter={() => onHoverNode(zone.id)}
+                onPointerLeave={() => onHoverNode(null)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!drag.current?.moved) onSelectZone(zone);
+                }}
+              >
+                <circle className="hit" r={12 / ppu} />
+                {(isHi || isSel || isOnRoute) && (
+                  <circle
+                    r={r * 1.55}
+                    fill="none"
+                    stroke={isHi ? '#ffffff' : '#f5d478'}
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                <RoyalCityGlyph city={royal} r={r} opacity={0.96} />
+              </g>
+            );
+          })}
+        </g>
+
         {/* Active exits ONLY (bright markers at real world positions; zero road lines) */}
         <g className="continent-exits">
-          {[...exits.values()].map((ex) => {
+          {[...exits.values()].filter((ex) => !ROYAL_CITIES.has(ex.zone.id)).map((ex) => {
             const isHi = highlightedExits.has(ex.zone.id);
             const isSel = selectedExits.has(ex.zone.id);
+            const isOnRoute = routeWorld.nodeIds.has(ex.zone.id);
             const color = ex.soonestLeft < WARN_MINUTES ? COLOR_WARN : ex.has20 ? COLOR_20 : COLOR_7;
-            const r = (isHi || isSel ? 6.5 : 4.6) / ppu;
+            const r = (isHi || isSel || isOnRoute ? 6.5 : 4.6) / ppu;
             return (
               <g
                 key={ex.zone.id}
@@ -235,7 +382,7 @@ export function ContinentPanel({
                 }}
               >
                 <circle className="hit" r={11 / ppu} />
-                {(isHi || isSel) && (
+                {(isHi || isSel || isOnRoute) && (
                   <circle
                     r={r * 1.75}
                     fill="none"
@@ -258,8 +405,8 @@ export function ContinentPanel({
         </g>
       </svg>
 
-      {/* Hover tooltip for Continent exits */}
-      {hoveredExit && tipPos && (
+      {/* Hover tooltip for Continent exits and Royal Cities */}
+      {(hoveredExit || hoveredRoyal) && tipPos && (
         <div
           className="map-tooltip"
           style={{
@@ -267,23 +414,35 @@ export function ContinentPanel({
             top: Math.min(px.h - 120, Math.max(38, tipPos.y + 12)),
           }}
         >
-          <div className="tip-head">
-            <strong>{hoveredExit.zone.name}</strong>
-            <span className="tip-code cap">{hoveredExit.zone.color}</span>
-          </div>
-          <ul className="tip-list">
-            {hoveredExit.conns.map((c) => {
-              const hub = zoneById.get(c.from === hoveredExit.zone.id ? c.to : c.from);
-              const left = (c.expiresAt - now) / 60_000;
-              return (
-                <li key={c.id}>
-                  <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
-                  <span>via {hub?.name ?? '?'}</span>
-                  <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
-                </li>
-              );
-            })}
-          </ul>
+          {hoveredExit ? (
+            <>
+              <div className="tip-head">
+                <strong>{hoveredExit.zone.name}</strong>
+                <span className="tip-code cap">{ROYAL_CITIES.has(hoveredExit.zone.id) ? 'Royal City' : hoveredExit.zone.color}</span>
+              </div>
+              <ul className="tip-list">
+                {hoveredExit.conns.map((c) => {
+                  const hub = zoneById.get(c.from === hoveredExit.zone.id ? c.to : c.from);
+                  const left = (c.expiresAt - now) / 60_000;
+                  return (
+                    <li key={c.id}>
+                      <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
+                      <span>via {hub?.name ?? '?'}</span>
+                      <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          ) : hoveredRoyal && (
+            <>
+              <div className="tip-head">
+                <strong>{hoveredRoyal.name}</strong>
+                <span className="tip-code">Royal City</span>
+              </div>
+              <div className="muted small">Click to open zone or route here</div>
+            </>
+          )}
         </div>
       )}
     </div>
