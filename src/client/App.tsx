@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
 import type { AuthStatus, Connection } from '../shared/types';
-import type { RouteStep } from '../shared/route';
+import { PORTAL_BIND_IDS, PORTAL_BINDS, type RouteStep } from '../shared/route';
 import { formatMinutes } from '../shared/parse';
 import type { Pt } from './layout';
 import { api, getUser } from './api';
@@ -55,6 +55,10 @@ export function App() {
   const [ignDraft, setIgnDraft] = useState('');
   const [ignStatus, setIgnStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [ignBusy, setIgnBusy] = useState(false);
+  const [portalBind, setPortalBindState] = useState<string | null>(() => {
+    const saved = store.get('rm.portalBind');
+    return saved && PORTAL_BIND_IDS.has(saved) ? saved : null;
+  });
   const [from, setFromState] = useState<Zone | null>(() => zoneById.get(store.get('rm.from') ?? '') ?? null);
   const [selected, setSelected] = useState<Zone | null>(null);
   const [route, setRoute] = useState<RouteStep[] | null>(null);
@@ -81,7 +85,14 @@ export function App() {
     api.me()
       .then((res) => {
         setAuth(res);
-        if (res.user) setIgnDraft(res.user.ign ?? '');
+        if (res.user) {
+          setIgnDraft(res.user.ign ?? '');
+          if (res.user.portalBind !== undefined) {
+            const pb = res.user.portalBind && PORTAL_BIND_IDS.has(res.user.portalBind) ? res.user.portalBind : null;
+            setPortalBindState(pb);
+            store.set('rm.portalBind', pb ?? '');
+          }
+        }
         if (res.authMode === 'dev') setTab(getUser() ? 'add' : 'settings');
         else if (res.user && res.user.access === 'view') setTab('route');
       })
@@ -114,11 +125,22 @@ export function App() {
     setAuth({ authMode: 'discord', user: null });
   };
 
+  const savePortalBind = (id: string | null) => {
+    const next = id && PORTAL_BIND_IDS.has(id) ? id : null;
+    setPortalBindState(next);
+    store.set('rm.portalBind', next ?? '');
+    if (auth?.authMode === 'discord' && auth.user) {
+      api.updateMe({ portalBind: next })
+        .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
+        .catch((e) => alertLine(e));
+    }
+  };
+
   const saveIgn = async (value: string | null) => {
     setIgnBusy(true);
     setIgnStatus(null);
     try {
-      const { user } = await api.setIgn(value);
+      const { user } = await api.updateMe({ ign: value });
       setAuth((a) => (a ? { ...a, user } : a));
       setIgnDraft(user.ign ?? '');
       setIgnStatus({ ok: true, text: user.ign ? `Showing as ${user.displayName}` : `Using Discord name (${user.discordName})` });
@@ -282,6 +304,8 @@ export function App() {
             conns={live}
             start={from ?? homeZone}
             target={routeTo}
+            portalBind={portalBind}
+            onPortalBind={savePortalBind}
             onRoute={setRoute}
             onTakeRoute={(r) => { setTakenRoute(r); setShowContinent(true); }}
             now={now}
@@ -341,6 +365,18 @@ export function App() {
                 <p className="muted small">Local dev mode (Discord OAuth is not configured).</p>
               </>
             )}
+            <label className="field">
+              <span>Portal lock (your bound Outlands portal city)</span>
+              <select value={portalBind ?? ''} onChange={(e) => savePortalBind(e.target.value || null)}>
+                <option value="">Any (unbound)</option>
+                {PORTAL_BINDS.map((p) => (
+                  <option key={p.portalId} value={p.portalId}>{p.name}</option>
+                ))}
+              </select>
+            </label>
+            <p className="muted small">
+              Routes only use your bound Royal ↔ Outlands portal city (you can still reach other Outlands portals overland or via Roads).
+            </p>
             {canEdit && (
               <>
                 <div className="field"><span>Entry mode</span>

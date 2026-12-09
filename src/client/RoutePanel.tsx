@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Zone } from '../shared/zones';
-import { findRoute, type RouteStep } from '../shared/route';
+import { findRoute, PORTAL_BINDS, type RouteStep } from '../shared/route';
 import type { Connection } from '../shared/types';
 import { formatMinutes } from '../shared/parse';
 import { ZonePicker } from './ZonePicker';
@@ -12,12 +12,14 @@ interface Props {
   start: Zone | null;
   /** Set from elsewhere (a zone's "Route here"); `n` changes on each request. */
   target: { zone: Zone; n: number } | null;
+  portalBind: string | null;
+  onPortalBind: (id: string | null) => void;
   onRoute: (r: RouteStep[] | null) => void;
   onTakeRoute?: (r: RouteStep[]) => void;
   now: number;
 }
 
-export function RoutePanel({ conns, start, target, onRoute, onTakeRoute, now }: Props) {
+export function RoutePanel({ conns, start, target, portalBind, onPortalBind, onRoute, onTakeRoute, now }: Props) {
   const [from, setFrom] = useState<Zone | null>(start);
   const [to, setTo] = useState<Zone | null>(target?.zone ?? null);
   useEffect(() => { if (target) setTo(target.zone); }, [target]);
@@ -27,17 +29,27 @@ export function RoutePanel({ conns, start, target, onRoute, onTakeRoute, now }: 
   useEffect(() => { if (!from && start) setFrom(start); }, [start]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const r = from && to ? findRoute(from.id, to.id, conns, avoid ? { now } : { now, redPenalty: 1, blackPenalty: 1 }) : null;
+    const opts = avoid ? { now, portalBind } : { now, portalBind, redPenalty: 1, blackPenalty: 1 };
+    const r = from && to ? findRoute(from.id, to.id, conns, opts) : null;
     setRoute(r);
     onRoute(r);
     setTaken(false);
-  }, [from, to, conns, avoid]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [from, to, conns, avoid, portalBind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const portals = route?.filter((s) => s.via) ?? [];
   return (
     <div className="entry">
       <ZonePicker label="From" value={from} onChange={setFrom} />
       <ZonePicker label="To" value={to} onChange={setTo} placeholder="Anywhere: cities, zones, Roads" />
+      <label className="field">
+        <span>Portal lock</span>
+        <select value={portalBind ?? ''} onChange={(e) => onPortalBind(e.target.value || null)}>
+          <option value="">Any (unbound)</option>
+          {PORTAL_BINDS.map((p) => (
+            <option key={p.portalId} value={p.portalId}>{p.name}</option>
+          ))}
+        </select>
+      </label>
       <label className="check"><input type="checkbox" checked={avoid} onChange={(e) => setAvoid(e.target.checked)} /> Prefer safer zones</label>
       {from && to && !route && <p className="err">No route with the portals mapped right now.</p>}
       {route && (

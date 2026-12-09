@@ -78,4 +78,36 @@ describe('findRoute', () => {
     const closing = [mk(1, thet.id, road.id, 120), mk(2, road.id, lym.id, 1)];
     expect(findRoute(thet.id, lym.id, closing, { now })!.some((s) => s.via?.id === 2)).toBe(false);
   });
+  it('enforces portal binding to a single Royal <-> Outlands portal city', () => {
+    const martlock = '3004';
+    const martlockPortal = '3301';
+    const fortSterling = '4000';
+    const fortSterlingPortal = '4301';
+
+    // Unbound: direct 1-hop warp Martlock -> Martlock Portal
+    const unbound = findRoute(martlock, martlockPortal, [])!;
+    expect(unbound.map((s) => s.zone.id)).toEqual([martlock, martlockPortal]);
+
+    // Bound to Fort Sterling Portal: direct Fort Sterling <-> Fort Sterling Portal still works
+    const boundOwn = findRoute(fortSterling, fortSterlingPortal, [], { portalBind: fortSterlingPortal })!;
+    expect(boundOwn.map((s) => s.zone.id)).toEqual([fortSterling, fortSterlingPortal]);
+
+    // Bound to Fort Sterling Portal: Martlock -> Martlock Portal MUST NOT jump directly; routes via Fort Sterling Portal
+    const boundOther = findRoute(martlock, martlockPortal, [], { portalBind: fortSterlingPortal })!;
+    expect(boundOther.length).toBeGreaterThan(2);
+    expect(boundOther.some((s) => s.zone.id === fortSterlingPortal)).toBe(true);
+    for (let i = 1; i < boundOther.length; i++) {
+      const pair = [boundOther[i - 1].zone.id, boundOther[i].zone.id].sort().join('|');
+      expect(pair).not.toBe('3004|3301');
+    }
+
+    // Bound to Fort Sterling Portal: CAN still reach Martlock Portal via a mapped Roads connection
+    const now = Date.now();
+    const viaRoads: Connection[] = [
+      { id: 10, from: martlock, to: road.id, size: 7, expiresAt: now + 120 * 60_000, createdBy: 'a', createdAt: now, updatedAt: now },
+      { id: 11, from: road.id, to: martlockPortal, size: 7, expiresAt: now + 120 * 60_000, createdBy: 'a', createdAt: now, updatedAt: now },
+    ];
+    const shortcut = findRoute(martlock, martlockPortal, viaRoads, { now, portalBind: fortSterlingPortal })!;
+    expect(shortcut.map((s) => s.zone.id)).toEqual([martlock, road.id, martlockPortal]);
+  });
 });

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AccessLevel, AuthUser } from '../shared/types';
+import { PORTAL_BIND_IDS } from '../shared/route';
 import type { AccessRule, Db, UserRecord } from './db';
 
 const SESSION_COOKIE = 'leylines_session';
@@ -142,6 +143,7 @@ function toAuthUser(u: UserRecord, access: AccessLevel, canSetHome: boolean): Au
     username: u.username,
     discordName: u.discordName,
     ign: u.ign,
+    portalBind: u.portalBind,
     displayName: u.displayName,
     avatarUrl: avatarUrlOf(u),
     access,
@@ -185,7 +187,7 @@ export function createAuth(db: Db, cfg: AuthConfig) {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       return {
         user: name
-          ? { id: name, username: name, discordName: name, ign: null, displayName: name, avatarUrl: null, access: 'admin', canSetHome: true }
+          ? { id: name, username: name, discordName: name, ign: null, portalBind: null, displayName: name, avatarUrl: null, access: 'admin', canSetHome: true }
           : null,
       };
     }
@@ -222,19 +224,19 @@ export function createAuth(db: Db, cfg: AuthConfig) {
         reply.code(403).send({ error: 'Admin access required' });
         return null;
       }
-      return { id: 'api', username: 'api', discordName: 'API', ign: null, displayName: 'API', avatarUrl: null, access: 'edit', canSetHome: false };
+      return { id: 'api', username: 'api', discordName: 'API', ign: null, portalBind: null, displayName: 'API', avatarUrl: null, access: 'edit', canSetHome: false };
     }
     if (cfg.authMode === 'dev') {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       // In dev mode, allow read-only GET/stream without a name so the UI loads like before; writes require a name.
       if (!name) {
         if (required === 'view') {
-          return { id: 'dev', username: 'dev', discordName: 'dev', ign: null, displayName: 'dev', avatarUrl: null, access: 'view', canSetHome: false };
+          return { id: 'dev', username: 'dev', discordName: 'dev', ign: null, portalBind: null, displayName: 'dev', avatarUrl: null, access: 'view', canSetHome: false };
         }
         reply.code(401).send({ error: 'Set your name first' });
         return null;
       }
-      return { id: name, username: name, discordName: name, ign: null, displayName: name, avatarUrl: null, access: 'admin', canSetHome: true };
+      return { id: name, username: name, discordName: name, ign: null, portalBind: null, displayName: name, avatarUrl: null, access: 'admin', canSetHome: true };
     }
     const { user } = resolveForMap(req, mapId);
     if (!user) {
@@ -256,11 +258,21 @@ export function createAuth(db: Db, cfg: AuthConfig) {
       return { authMode: 'discord' as const, user };
     });
 
-    app.put<{ Body: { ign?: string | null }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
+    app.put<{ Body: { ign?: string | null; portalBind?: string | null }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
       if (cfg.authMode === 'dev') return reply.code(400).send({ error: 'Discord sign-in is not enabled' });
       const current = resolveSessionUser(req);
       if (!current) return reply.code(401).send({ error: 'Sign in with Discord first' });
-      const updated = db.setUserIgn(current.id, req.body?.ign ?? null);
+      let updated: UserRecord | null = current;
+      if (req.body && 'ign' in req.body) {
+        updated = db.setUserIgn(current.id, req.body.ign ?? null);
+      }
+      if (req.body && 'portalBind' in req.body) {
+        const pb = req.body.portalBind ? String(req.body.portalBind).trim() : null;
+        if (pb !== null && !PORTAL_BIND_IDS.has(pb)) {
+          return reply.code(400).send({ error: 'Portal bind must be one of the 5 Outlands portal cities (or null)' });
+        }
+        updated = db.setUserPortalBind(current.id, pb);
+      }
       if (!updated) return reply.code(404).send({ error: 'User not found' });
       const mapId = req.query.map || 'main';
       const rules = db.getAccessRules(mapId);

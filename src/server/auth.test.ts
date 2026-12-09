@@ -7,6 +7,7 @@ const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
   username: 'alice',
   discordName: 'AliceNick',
   ign: null,
+  portalBind: null,
   displayName: 'AliceNick',
   avatar: null,
   guilds: ['g1'],
@@ -108,13 +109,14 @@ describe('db users, sessions, and IGN display names', () => {
     expect(db.live('main')[0].createdBy).toBe('SebDiscord');
     expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebDiscord', added: 1 });
 
-    // Setting IGN updates displayed name everywhere without splitting stats
+    // Setting IGN and portalBind updates user and persists across Discord refreshes
     const updated = db.setUserIgn(u1.id, 'SebInGame')!;
     expect(updated.displayName).toBe('SebInGame');
+    expect(db.setUserPortalBind(u1.id, '4301')?.portalBind).toBe('4301');
     expect(db.live('main')[0].createdBy).toBe('SebInGame');
     expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebInGame', added: 1 });
 
-    // Re-logging in via Discord preserves IGN while refreshing Discord nick/roles
+    // Re-logging in via Discord preserves IGN and portalBind while refreshing Discord nick/roles
     const refreshed = db.upsertUser({
       id: '12345',
       username: 'seb',
@@ -125,6 +127,7 @@ describe('db users, sessions, and IGN display names', () => {
       guildOwner: true,
     });
     expect(refreshed.ign).toBe('SebInGame');
+    expect(refreshed.portalBind).toBe('4301');
     expect(refreshed.displayName).toBe('SebInGame');
     expect(refreshed.roles).toEqual(['r1', 'r2']);
 

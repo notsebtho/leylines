@@ -20,6 +20,7 @@ export interface AuthUser {
   username: string;
   discordName: string;
   ign: string | null;
+  portalBind: string | null;
   displayName: string;
   avatarUrl: string | null;
   access: AccessLevel;
