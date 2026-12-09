@@ -1,5 +1,3 @@
-import { widestAngularGap } from './roadLayout';
-
 export interface ScreenBox {
   x: number;
   y: number;
@@ -24,13 +22,15 @@ export interface ScreenNode {
 
 export interface LabelCandidate {
   id: string;
+  kind: 'hub' | 'exit';
   text: string;
   sx: number;
   sy: number;
   nodeRadiusPx: number;
   fontSizePx: number;
-  incidentAngles: number[];
-  /** Preferred outward direction (e.g. along an exit spoke). */
+  /** Angles (radians) of all visible edges connected to this node. */
+  incidentAngles?: number[];
+  /** Outward radial direction from parent hub to exit dot (radians). */
   preferredAngle?: number;
 }
 
@@ -46,7 +46,7 @@ export interface PlacedLabel {
 }
 
 let measureCtx: CanvasRenderingContext2D | null | undefined;
-function measureTextWidth(text: string, fontSizePx: number): number {
+function measureTextWidth(text: string, fontSizePx: number, bold: boolean): number {
   if (typeof document !== 'undefined') {
     if (measureCtx === undefined) {
       try {
@@ -56,11 +56,11 @@ function measureTextWidth(text: string, fontSizePx: number): number {
       }
     }
     if (measureCtx) {
-      measureCtx.font = `500 ${fontSizePx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      measureCtx.font = `${bold ? 600 : 500} ${fontSizePx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
       return Math.ceil(measureCtx.measureText(text).width);
     }
   }
-  return Math.ceil(text.length * fontSizePx * 0.64);
+  return Math.ceil(text.length * fontSizePx * (bold ? 0.65 : 0.62));
 }
 
 export function rectsOverlap(a: ScreenBox, b: ScreenBox, pad = 0): boolean {
@@ -115,13 +115,182 @@ function circleIntersectsRect(cx: number, cy: number, r: number, rect: ScreenBox
   return dx * dx + dy * dy < r * r;
 }
 
+interface SlotSpec {
+  anchor: 'start' | 'middle' | 'end';
+  boxX: number;
+  boxY: number;
+}
+
+function hubSlots(c: LabelCandidate, boxW: number, boxH: number, haloX: number): SlotSpec[] {
+  // Consistent rule: ABOVE the hub by default; fall back to above-side, BELOW, then RIGHT/LEFT,
+  // and finally any open angular wedge only on collision (e.g., dense 8–10 spoke hubs).
+  const r = c.nodeRadiusPx;
+  const aboveY = c.sy - r - 6 - boxH;
+  const belowY = c.sy + r + 6;
+  const midY = c.sy - boxH / 2;
+  const rightX = c.sx + r + 8 - haloX;
+  const leftX = c.sx - r - 8 - boxW + haloX;
+
+  const slots: SlotSpec[] = [
+    // 1. Directly above (default consistent rule for all hubs)
+    { anchor: 'middle', boxX: c.sx - boxW / 2, boxY: aboveY },
+    // 2. Above-left / above-right corners & slightly taller above (stays above while clearing shallow edges)
+    { anchor: 'end', boxX: c.sx - r - 2 - boxW + haloX, boxY: aboveY },
+    { anchor: 'start', boxX: c.sx + r + 2 - haloX, boxY: aboveY },
+    { anchor: 'middle', boxX: c.sx - boxW / 2, boxY: aboveY - 10 },
+    { anchor: 'end', boxX: c.sx - r - 4 - boxW + haloX, boxY: aboveY - 8 },
+    { anchor: 'start', boxX: c.sx + r + 4 - haloX, boxY: aboveY - 8 },
+    { anchor: 'middle', boxX: c.sx - boxW / 2, boxY: aboveY - 20 },
+    // 3. Fallback: directly below + below corners
+    { anchor: 'middle', boxX: c.sx - boxW / 2, boxY: belowY },
+    { anchor: 'end', boxX: c.sx - r - 2 - boxW + haloX, boxY: belowY },
+    { anchor: 'start', boxX: c.sx + r + 2 - haloX, boxY: belowY },
+    { anchor: 'middle', boxX: c.sx - boxW / 2, boxY: belowY + 10 },
+    { anchor: 'end', boxX: c.sx - r - 4 - boxW + haloX, boxY: belowY + 8 },
+    { anchor: 'start', boxX: c.sx + r + 4 - haloX, boxY: belowY + 8 },
+    // 4. Fallback: right / left side
+    { anchor: 'start', boxX: rightX, boxY: midY },
+    { anchor: 'end', boxX: leftX, boxY: midY },
+    { anchor: 'start', boxX: rightX, boxY: midY - 8 },
+    { anchor: 'end', boxX: leftX, boxY: midY - 8 },
+    { anchor: 'start', boxX: rightX, boxY: midY + 8 },
+    { anchor: 'end', boxX: leftX, boxY: midY + 8 },
+  ];
+
+  // 5. Final fallback for dense multi-spoke hubs: try EVERY angular gap sorted by how easily a horizontal
+  //    label clears its bounding spokes (horizontal wedges let start/end labels extend radially outward!)
+  if (c.incidentAngles && c.incidentAngles.length > 0) {
+    const sorted = [...c.incidentAngles].map((a) => Math.atan2(Math.sin(a), Math.cos(a))).sort((a, b) => a - b);
+    const gaps: { center: number; width: number; score: number }[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const a = sorted[i];
+      const b = i + 1 < sorted.length ? sorted[i + 1] : sorted[0] + Math.PI * 2;
+      const w = b - a;
+      const center = Math.atan2(Math.sin(a + w / 2), Math.cos(a + w / 2));
+      const horizBonus = 1 + 0.55 * Math.abs(Math.cos(center));
+      const topBonus = Math.sin(center) < -0.2 ? 1.15 : 1;
+      gaps.push({ center, width: w, score: w * horizBonus * topBonus });
+    }
+    gaps.sort((a, b) => b.score - a.score);
+
+    for (const gap of gaps.slice(0, 5)) {
+      for (const dist of [r + 14, r + 24, r + 36, r + 50]) {
+        for (const dAng of [0, 0.16, -0.16]) {
+          const ang = gap.center + dAng;
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const ax = c.sx + ca * dist;
+          const ay = c.sy + sa * dist;
+          const anchor: 'start' | 'middle' | 'end' = ca > 0.25 ? 'start' : ca < -0.25 ? 'end' : 'middle';
+          const boxX = anchor === 'start' ? ax - haloX : anchor === 'end' ? ax - boxW + haloX : ax - boxW / 2;
+          const boxY = sa < -0.35 ? ay - boxH : sa > 0.35 ? ay : ay - boxH / 2;
+          slots.push({ anchor, boxX, boxY });
+        }
+      }
+    }
+  }
+  return slots;
+}
+
+function exitSlots(c: LabelCandidate, boxW: number, boxH: number, haloX: number): SlotSpec[] {
+  // Always within ~8–10px of the exit dot, radially outward from hub:
+  // left-aligned ('start') on the right side, right-aligned ('end') on the left side.
+  // Collisions resolved ONLY by small nudges or flipping side — never floating away from the dot.
+  const r = c.nodeRadiusPx;
+  const gap = r + 7; // ~11–12px center-to-text, ~7–8px edge-to-text
+  const ang = c.preferredAngle ?? -Math.PI / 2;
+  const ca = Math.cos(ang);
+  const sa = Math.sin(ang);
+
+  const rightSlot = (dy = 0): SlotSpec => ({
+    anchor: 'start',
+    boxX: c.sx + gap - haloX,
+    boxY: c.sy - boxH / 2 + dy,
+  });
+  const leftSlot = (dy = 0): SlotSpec => ({
+    anchor: 'end',
+    boxX: c.sx - gap - boxW + haloX,
+    boxY: c.sy - boxH / 2 + dy,
+  });
+  const aboveSlot = (dx = 0): SlotSpec => ({
+    anchor: 'middle',
+    boxX: c.sx - boxW / 2 + dx,
+    boxY: c.sy - gap - boxH + 1,
+  });
+  const belowSlot = (dx = 0): SlotSpec => ({
+    anchor: 'middle',
+    boxX: c.sx - boxW / 2 + dx,
+    boxY: c.sy + gap - 1,
+  });
+
+  // Nearly straight up or straight down: center above/below first, then flip/side
+  if (Math.abs(ca) < 0.22) {
+    const primary = sa < 0 ? aboveSlot : belowSlot;
+    const opposite = sa < 0 ? belowSlot : aboveSlot;
+    const preferRight = ca >= 0;
+    return [
+      primary(0),
+      primary(preferRight ? 10 : -10),
+      primary(preferRight ? -10 : 10),
+      preferRight ? rightSlot(sa < 0 ? -4 : 4) : leftSlot(sa < 0 ? -4 : 4),
+      preferRight ? leftSlot(sa < 0 ? -4 : 4) : rightSlot(sa < 0 ? -4 : 4),
+      opposite(0),
+    ];
+  }
+
+  const aboveStart = (): SlotSpec => ({
+    anchor: 'start',
+    boxX: c.sx - r - haloX,
+    boxY: c.sy - gap - boxH + 1,
+  });
+  const aboveEnd = (): SlotSpec => ({
+    anchor: 'end',
+    boxX: c.sx + r - boxW + haloX,
+    boxY: c.sy - gap - boxH + 1,
+  });
+  const belowStart = (): SlotSpec => ({
+    anchor: 'start',
+    boxX: c.sx - r - haloX,
+    boxY: c.sy + gap - 1,
+  });
+  const belowEnd = (): SlotSpec => ({
+    anchor: 'end',
+    boxX: c.sx + r - boxW + haloX,
+    boxY: c.sy + gap - 1,
+  });
+
+  // Right side of hub -> left-aligned ('start'); Left side -> right-aligned ('end')
+  const primary = ca >= 0 ? rightSlot : leftSlot;
+  const flipped = ca >= 0 ? leftSlot : rightSlot;
+  const dyPref = sa < -0.25 ? -5 : sa > 0.25 ? 5 : 0;
+  const vertPrimary = sa < 0 ? aboveSlot : belowSlot;
+  const vertOpposite = sa < 0 ? belowSlot : aboveSlot;
+  const inwardEdgeVert = ca >= 0 ? (sa < 0 ? aboveEnd : belowEnd) : (sa < 0 ? aboveStart : belowStart);
+  const inwardEdgeVertOpp = ca >= 0 ? (sa < 0 ? belowEnd : aboveEnd) : (sa < 0 ? belowStart : aboveStart);
+
+  return [
+    primary(dyPref),
+    primary(0),
+    primary(-6),
+    primary(6),
+    vertPrimary(ca >= 0 ? 6 : -6),
+    inwardEdgeVert(),
+    flipped(dyPref),
+    flipped(0),
+    flipped(-6),
+    flipped(6),
+    vertOpposite(ca >= 0 ? 6 : -6),
+    inwardEdgeVertOpp(),
+  ];
+}
+
 /**
- * Place labels radially away from each node's edges in priority order.
+ * Place labels in strict priority order:
+ * - Hubs: above by default; below/side only on collision.
+ * - Exits: tightly adjacent (~8–10px) radially outward from hub; resolve collisions by nudging/flipping only.
  * Guarantees:
  *  - Zero label-label overlaps
  *  - Zero label-edge overlaps
  *  - Zero label-node overlaps
- * Any candidate with no collision-free slot is dropped.
  */
 export function placeLabels(
   candidates: LabelCandidate[],
@@ -130,84 +299,51 @@ export function placeLabels(
   viewport: { w: number; h: number },
 ): PlacedLabel[] {
   const placed: PlacedLabel[] = [];
-  const angleOffsets = [0, 0.32, -0.32, 0.65, -0.65, 1.0, -1.0, 1.4, -1.4, 1.9, -1.9, Math.PI];
-  const haloPadX = 6;
-  const haloPadY = 4;
+  const haloX = 3;
+  const haloY = 2;
 
   for (const c of candidates) {
-    // Quick offscreen skip
     if (c.sx < -40 || c.sy < -40 || c.sx > viewport.w + 40 || c.sy > viewport.h + 40) continue;
 
-    const textW = measureTextWidth(c.text, c.fontSizePx);
-    const boxW = textW + haloPadX * 2;
-    const boxH = Math.ceil(c.fontSizePx * 1.25) + haloPadY * 2;
+    const textW = measureTextWidth(c.text, c.fontSizePx, c.kind === 'hub');
+    const boxW = textW + haloX * 2;
+    const boxH = Math.ceil(c.fontSizePx * 1.2) + haloY * 2;
 
-    const baseAngle =
-      c.preferredAngle !== undefined
-        ? c.preferredAngle
-        : widestAngularGap(c.incidentAngles).center;
+    const slots = c.kind === 'hub' ? hubSlots(c, boxW, boxH, haloX) : exitSlots(c, boxW, boxH, haloX);
 
     let winner: PlacedLabel | null = null;
-    for (const distBoost of [8, 15, 22]) {
-      const offset = c.nodeRadiusPx + distBoost;
-      for (const delta of angleOffsets) {
-        const ang = baseAngle + delta;
-        const ca = Math.cos(ang);
-        const sa = Math.sin(ang);
-        const ax = c.sx + ca * offset;
-        const ay = c.sy + sa * offset;
+    for (const sl of slots) {
+      const box: ScreenBox = { x: sl.boxX, y: sl.boxY, w: boxW, h: boxH };
 
-        let anchor: 'start' | 'middle' | 'end';
-        let boxX: number;
-        if (ca > 0.35) {
-          anchor = 'start';
-          boxX = ax - haloPadX;
-        } else if (ca < -0.35) {
-          anchor = 'end';
-          boxX = ax - textW - haloPadX;
-        } else {
-          anchor = 'middle';
-          boxX = ax - boxW / 2;
-        }
-
-        // Shift box vertically so labels above sit cleanly above and labels below sit cleanly below
-        let boxY: number;
-        if (sa < -0.35) boxY = ay - boxH + haloPadY;
-        else if (sa > 0.35) boxY = ay - haloPadY;
-        else boxY = ay - boxH / 2;
-
-        const box: ScreenBox = { x: boxX, y: boxY, w: boxW, h: boxH };
-
-        // 1. Must stay inside viewport
-        if (box.x < 6 || box.y < 6 || box.x + box.w > viewport.w - 6 || box.y + box.h > viewport.h - 6) {
-          continue;
-        }
-        // 2. Must not overlap any already-placed label
-        let collides = false;
-        for (const p of placed) {
-          if (rectsOverlap(box, p.box, 3)) { collides = true; break; }
-        }
-        if (collides) continue;
-
-        // 3. Must not sit on top of any visible edge
-        for (const seg of segments) {
-          if (segmentIntersectsRect(seg, box, 3)) { collides = true; break; }
-        }
-        if (collides) continue;
-
-        // 4. Must not overlap any visible node circle
-        for (const n of nodes) {
-          if (circleIntersectsRect(n.sx, n.sy, n.r + 3, box)) { collides = true; break; }
-        }
-        if (collides) continue;
-
-        // SVG baseline y sits ~75% down inside the text area
-        const baselineY = box.y + haloPadY + c.fontSizePx * 0.88;
-        const textX = anchor === 'start' ? box.x + haloPadX : anchor === 'end' ? box.x + box.w - haloPadX : box.x + box.w / 2;
-        winner = { id: c.id, text: c.text, sx: textX, sy: baselineY, anchor, fontSizePx: c.fontSizePx, box };
-        break;
+      // 1. Inside viewport (stay clear of the top toolbar ~50px and bottom legend ~42px)
+      const topInset = viewport.h > 260 ? 50 : 4;
+      const bottomInset = viewport.h > 260 ? 40 : 4;
+      if (box.x < 4 || box.y < topInset || box.x + box.w > viewport.w - 4 || box.y + box.h > viewport.h - bottomInset) {
+        continue;
       }
-      if (winner) break;
+      // 2. Zero label-label overlap
+      let collides = false;
+      for (const p of placed) {
+        if (rectsOverlap(box, p.box, 2)) { collides = true; break; }
+      }
+      if (collides) continue;
+
+      // 3. Zero label-edge overlap
+      for (const seg of segments) {
+        if (segmentIntersectsRect(seg, box, 2)) { collides = true; break; }
+      }
+      if (collides) continue;
+
+      // 4. Zero label-node overlap
+      for (const n of nodes) {
+        if (circleIntersectsRect(n.sx, n.sy, n.r + 2, box)) { collides = true; break; }
+      }
+      if (collides) continue;
+
+      const baselineY = box.y + haloY + c.fontSizePx * 0.88;
+      const textX = sl.anchor === 'start' ? box.x + haloX : sl.anchor === 'end' ? box.x + box.w - haloX : box.x + box.w / 2;
+      winner = { id: c.id, text: c.text, sx: textX, sy: baselineY, anchor: sl.anchor, fontSizePx: c.fontSizePx, box };
+      break;
     }
 
     if (winner) placed.push(winner);

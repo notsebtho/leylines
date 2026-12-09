@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
 import type { AuthStatus, Connection } from '../shared/types';
 import { PORTAL_BIND_IDS, PORTAL_BINDS, type RouteStep } from '../shared/route';
+import { DEFAULT_HOME_ID } from '../shared/reachability';
 import { formatMinutes } from '../shared/parse';
 import type { Pt } from './layout';
 import { api, getUser } from './api';
@@ -258,7 +259,9 @@ export function App() {
   }
 
   const here = from ? live.filter((c) => c.from === from.id || c.to === from.id) : [];
+  const effectiveHome = home ?? DEFAULT_HOME_ID;
   const homeZone = home ? zoneById.get(home) ?? null : null;
+  const effectiveHomeZone = zoneById.get(effectiveHome) ?? null;
   const tabs: Tab[] = [
     ...(canEdit ? (['add'] as Tab[]) : []),
     'route',
@@ -316,7 +319,7 @@ export function App() {
         {activeTab === 'route' && (
           <RoutePanel
             conns={live}
-            start={from ?? homeZone}
+            start={from ?? effectiveHomeZone}
             target={routeTo}
             portalBind={portalBind}
             onPortalBind={savePortalBind}
@@ -327,7 +330,7 @@ export function App() {
         )}
         {activeTab === 'zone' && selected && (
           <ZonePanel
-            zone={selected} conns={live} now={now} isHome={selected.id === home}
+            zone={selected} conns={live} now={now} isHome={selected.id === effectiveHome}
             canEdit={canEdit}
             onFrom={() => { setFrom(selected); setTab('add'); }}
             onRouteTo={() => { setRouteTo((r) => ({ zone: selected, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
@@ -404,7 +407,7 @@ export function App() {
                 </p>
               </>
             )}
-            <ZonePicker label="Your home" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="e.g. your hideout zone or city" />
+            <ZonePicker label="Your home" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="Default: Sectun-Qinsom" />
           </div>
         )}
       </aside>
@@ -415,7 +418,7 @@ export function App() {
           <RoadGraph
             conns={visibleConns}
             now={now}
-            home={home}
+            home={effectiveHome}
             current={from}
             selected={selected}
             route={activeRoute}
@@ -429,7 +432,7 @@ export function App() {
             onClearRoute={() => { setRoute(null); setTakenRoute(null); }}
             onRouteAnchors={onAnchorsA}
             onCenterMe={() => {
-              const target = from?.id ?? home;
+              const target = from?.id ?? effectiveHome;
               if (target) {
                 const z = zoneById.get(target);
                 if (z) setSelected(z);
@@ -437,11 +440,9 @@ export function App() {
               }
             }}
             onCenterHome={() => {
-              if (home) {
-                const z = zoneById.get(home);
-                if (z) setSelected(z);
-                center(home);
-              }
+              const z = zoneById.get(effectiveHome);
+              if (z) setSelected(z);
+              center(effectiveHome);
             }}
           />
           <div className="panel-a-top-right">
@@ -466,6 +467,7 @@ export function App() {
           <ContinentPanel
             conns={visibleConns}
             now={now}
+            homeId={effectiveHome}
             selected={selected}
             route={activeRoute}
             hoveredNodeId={hoveredNodeId}

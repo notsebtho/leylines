@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, zones, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
+import { computeReachableFromHome } from '../shared/reachability';
 import { worldPos, type Pt } from './layout';
 import { COLOR_20, COLOR_7, COLOR_WARN, formatExactRemaining, WARN_MINUTES } from './edgeStyle';
 import { CITY_KIND_LABEL, CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
@@ -9,6 +10,7 @@ import { CITY_KIND_LABEL, CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
 interface Props {
   conns: Connection[];
   now: number;
+  homeId: string;
   selected: Zone | null;
   route: RouteStep[] | null;
   hoveredNodeId: string | null;
@@ -63,6 +65,7 @@ const DEFAULT_VIEW = (() => {
 export function ContinentPanel({
   conns,
   now,
+  homeId,
   selected,
   route,
   hoveredNodeId,
@@ -137,11 +140,23 @@ export function ContinentPanel({
     onRouteAnchors(map);
   }, [route, routeWorld.nodeIds, view, px, onRouteAnchors]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Active world exits (ONLY world zones touched by an active portal — no road lines)
+  // Connected-component reachability from effective home (active non-expired connections only).
+  // Applies ONLY to road-exit markers; permanent landmarks (Royal, Portal, Rest cities) are always visible.
+  const reach = useMemo(() => computeReachableFromHome(homeId, conns, now), [homeId, conns, now]);
+  const reachableConns = useMemo(
+    () =>
+      conns.filter(
+        (c) => c.expiresAt > now && reach.reachableNodes.has(c.from) && reach.reachableNodes.has(c.to),
+      ),
+    [conns, now, reach.reachableNodes],
+  );
+
+  // Reachable world exits ONLY — unreachable exits are never stored, plotted, or hover-linked here
   const exits = useMemo(() => {
     const map = new Map<string, { zone: Zone; pt: Pt; conns: Connection[]; soonestLeft: number; has20: boolean }>();
-    for (const c of conns) {
+    for (const c of reachableConns) {
       for (const id of [c.from, c.to]) {
+        if (!reach.reachableExits.has(id)) continue;
         const z = zoneById.get(id);
         const pt = worldPos.get(id);
         if (!z || z.kind !== 'world' || !pt) continue;
@@ -157,41 +172,40 @@ export function ContinentPanel({
       }
     }
     return map;
-  }, [conns, now]);
+  }, [reachableConns, reach.reachableExits, now]);
 
-  // Exits linked to whatever is hovered or selected in Panel A / expiry list
+  // Hover/selection linking ONLY applies to visible (reachable) exits
   const highlightedExits = useMemo(() => {
     const set = new Set<string>();
-    const addIfExit = (id: string | null | undefined) => {
-      if (!id) return;
+    const addIfReachable = (id: string | null | undefined) => {
+      if (!id || !reach.reachableNodes.has(id)) return;
       if (exits.has(id)) set.add(id);
-      // If a Road hub is hovered/selected, light up every world exit connected to that hub
-      for (const c of conns) {
+      for (const c of reachableConns) {
         if (c.from === id && exits.has(c.to)) set.add(c.to);
         if (c.to === id && exits.has(c.from)) set.add(c.from);
       }
     };
-    addIfExit(hoveredNodeId);
+    addIfReachable(hoveredNodeId);
     if (hoveredConnId != null) {
-      const c = conns.find((x) => x.id === hoveredConnId);
+      const c = reachableConns.find((x) => x.id === hoveredConnId);
       if (c) {
         if (exits.has(c.from)) set.add(c.from);
         if (exits.has(c.to)) set.add(c.to);
       }
     }
     return set;
-  }, [hoveredNodeId, hoveredConnId, conns, exits]);
+  }, [hoveredNodeId, hoveredConnId, reach.reachableNodes, reachableConns, exits]);
 
   const selectedExits = useMemo(() => {
     const set = new Set<string>();
-    if (!selected) return set;
+    if (!selected || !reach.reachableNodes.has(selected.id)) return set;
     if (exits.has(selected.id)) set.add(selected.id);
-    for (const c of conns) {
+    for (const c of reachableConns) {
       if (c.from === selected.id && exits.has(c.to)) set.add(c.to);
       if (c.to === selected.id && exits.has(c.from)) set.add(c.from);
     }
     return set;
-  }, [selected, conns, exits]);
+  }, [selected, reach.reachableNodes, reachableConns, exits]);
 
   const zoomAt = (factor: number, cx: number, cy: number) => {
     const r = svgRef.current!.getBoundingClientRect();
@@ -406,6 +420,13 @@ export function ContinentPanel({
           })}
         </g>
       </svg>
+
+      {/* Hint when home isn't connected to any mapped road */}
+      {!reach.homeConnected && (
+        <div className="continent-hint" role="status">
+          Home ({zoneById.get(reach.homeId)?.name ?? reach.homeId}) isn&apos;t connected to any mapped road
+        </div>
+      )}
 
       {/* Hover tooltip for Continent exits and Cities */}
       {(hoveredExit || hoveredCity) && tipPos && (

@@ -5,12 +5,14 @@ import type { Pt } from './layout';
 export type NodeRole = 'hub' | 'exit' | 'bridge';
 
 export interface RoadLayoutState {
-  /** Frozen coordinates for every placed node (hub, dead-end exit, or bridge exit). */
+  /** Frozen coordinates for hubs/bridges + derived (or manually pinned) coordinates for dead-end exits. */
   pos: Map<string, Pt>;
   /** Nodes manually dragged/pinned by the user. */
   pinned: Set<string>;
   /** Parent hub for each dead-end exit node. */
   exitParent: Map<string, string>;
+  /** Whether a multi-node initial layout has already been frozen (so hubs stay frozen afterwards). */
+  initialized: boolean;
 }
 
 export interface RoadGraph {
@@ -24,12 +26,17 @@ export interface RoadGraph {
   adj: Map<string, Set<string>>;
 }
 
-export const HUB_SPACING = 380;
-export const MIN_HUB_DIST = 280;
-export const SPOKE_RADIUS = 112;
+// Generous spacing so exit fans (~240–320 units) never overlap neighbouring hubs or fans
+export const HUB_SPACING = 540;
+export const MIN_HUB_DIST = 480;
+export const SPOKE_BASE_RADIUS = 240;
+export const SPOKE_MAX_SINGLE_RADIUS = 285;
+export const SPOKE_RING_STEP = 85;
+export const EXIT_ARC_GAP = 140; // >= ~45px along the arc at default zoom
+export const HUB_EDGE_CLEARANCE = 0.52; // ~30° minimum angular clearance from any hub-to-hub edge
 
 export function emptyRoadLayout(): RoadLayoutState {
-  return { pos: new Map(), pinned: new Set(), exitParent: new Map() };
+  return { pos: new Map(), pinned: new Set(), exitParent: new Map(), initialized: false };
 }
 
 /** Classify connections into hub-to-hub roads, dead-end world exit spokes, and rare multi-hub world bridges. */
@@ -51,7 +58,6 @@ export function buildRoadGraph(conns: Connection[], extraHubs: string[] = []): R
   const bridges: string[] = [];
   const exitsByHub = new Map<string, string[]>();
 
-  // First identify all Road hubs
   for (const id of adj.keys()) {
     const z = zoneById.get(id);
     if (z?.kind === 'road') {
@@ -62,7 +68,6 @@ export function buildRoadGraph(conns: Connection[], extraHubs: string[] = []): R
   }
   hubs.sort();
 
-  // Classify world endpoints: degree 1 -> dead-end exit fanned around its hub; degree >= 2 -> bridge
   for (const [id, nbs] of adj) {
     if (roles.has(id)) continue;
     const hubNbs = [...nbs].filter((n) => roles.get(n) === 'hub').sort();
@@ -114,24 +119,328 @@ function segCrosses(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
   return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
 }
 
+/** Lay out a fresh connected component of hubs around (0, 0) using a balanced radial tree + separation pass. */
+function layoutFreshHubComponent(
+  comp: string[],
+  hubAdj: Map<string, string[]>,
+  hubEdges: Connection[],
+  preferredRoot?: string | null,
+): Map<string, Pt> {
+  const root =
+    preferredRoot && comp.includes(preferredRoot)
+      ? preferredRoot
+      : [...comp].sort((a, b) => (hubAdj.get(b)!.length - hubAdj.get(a)!.length) || a.localeCompare(b))[0];
+
+  const children = new Map<string, string[]>();
+  const seen = new Set([root]);
+  const order = [root];
+  for (let i = 0; i < order.length; i++) {
+    const u = order[i];
+    const ch: string[] = [];
+    for (const v of hubAdj.get(u) ?? []) {
+      if (!seen.has(v)) {
+        seen.add(v);
+        ch.push(v);
+        order.push(v);
+      }
+    }
+    children.set(u, ch);
+  }
+
+  const weight = new Map<string, number>();
+  for (let i = order.length - 1; i >= 0; i--) {
+    const u = order[i];
+    const ch = children.get(u)!;
+    weight.set(u, ch.length === 0 ? 1 : ch.reduce((s, c) => s + weight.get(c)!, 0));
+  }
+
+  const localPos = new Map<string, Pt>();
+  localPos.set(root, { x: 0, y: 0 });
+  const placeChildren = (u: string, a0: number, a1: number, depth: number) => {
+    const ch = children.get(u)!;
+    if (ch.length === 0) return;
+    const p = localPos.get(u)!;
+    // Keep 1-child and 2-child root chains oriented horizontally (left/right) so hub labels sit cleanly above
+    if (depth === 1 && ch.length === 1) {
+      const c = ch[0];
+      localPos.set(c, { x: p.x + HUB_SPACING, y: p.y });
+      placeChildren(c, -Math.PI * 0.55, Math.PI * 0.55, depth + 1);
+      return;
+    }
+    if (depth === 1 && ch.length === 2) {
+      const [cLeft, cRight] = ch;
+      localPos.set(cLeft, { x: p.x - HUB_SPACING, y: p.y });
+      placeChildren(cLeft, Math.PI - Math.PI * 0.48, Math.PI + Math.PI * 0.48, depth + 1);
+      localPos.set(cRight, { x: p.x + HUB_SPACING, y: p.y });
+      placeChildren(cRight, -Math.PI * 0.48, Math.PI * 0.48, depth + 1);
+      return;
+    }
+    const totalW = ch.reduce((s, c) => s + weight.get(c)!, 0);
+    let curA = a0;
+    for (const c of ch) {
+      const share = (a1 - a0) * (weight.get(c)! / totalW);
+      const mid = curA + share / 2;
+      const step = HUB_SPACING * (depth === 1 && ch.length > 4 ? 1.15 : 1);
+      localPos.set(c, { x: p.x + Math.cos(mid) * step, y: p.y + Math.sin(mid) * step });
+      const cone = Math.min(Math.max(share * 1.15, 0.9), Math.PI * 1.35);
+      placeChildren(c, mid - cone / 2, mid + cone / 2, depth + 1);
+      curA += share;
+    }
+  };
+  placeChildren(root, -Math.PI, Math.PI, 1);
+
+  const compSet = new Set(comp);
+  const compEdges = hubEdges.filter((e) => compSet.has(e.from) && compSet.has(e.to));
+  if (comp.length > 1) {
+    for (let it = 0; it < 140; it++) {
+      const f = new Map(comp.map((id) => [id, { x: 0, y: 0 }]));
+      for (const e of compEdges) {
+        const a = localPos.get(e.from)!;
+        const b = localPos.get(e.to)!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const k = ((d - HUB_SPACING) / d) * 0.06;
+        f.get(e.from)!.x += dx * k; f.get(e.from)!.y += dy * k;
+        f.get(e.to)!.x -= dx * k; f.get(e.to)!.y -= dy * k;
+      }
+      const repDist = HUB_SPACING * 1.2;
+      for (let i = 0; i < comp.length; i++) {
+        for (let j = i + 1; j < comp.length; j++) {
+          const a = localPos.get(comp[i])!;
+          const b = localPos.get(comp[j])!;
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > repDist * repDist) continue;
+          const d = Math.sqrt(d2) || 1;
+          const push = ((repDist - d) / d) * 0.3;
+          f.get(comp[i])!.x -= dx * push; f.get(comp[i])!.y -= dy * push;
+          f.get(comp[j])!.x += dx * push; f.get(comp[j])!.y += dy * push;
+        }
+      }
+      for (const id of comp) {
+        if (id === root) continue;
+        const p = localPos.get(id)!, d = f.get(id)!;
+        p.x += Math.max(-30, Math.min(30, d.x));
+        p.y += Math.max(-30, Math.min(30, d.y));
+      }
+    }
+  }
+  return localPos;
+}
+
+/** Partition a set of hub IDs into connected components. */
+function hubComponents(hubs: string[], hubAdj: Map<string, string[]>, preferredRoot?: string | null): string[][] {
+  const allowed = new Set(hubs);
+  const visited = new Set<string>();
+  const comps: string[][] = [];
+  for (const h of hubs) {
+    if (visited.has(h)) continue;
+    const comp: string[] = [];
+    const q = [h];
+    visited.add(h);
+    while (q.length) {
+      const cur = q.shift()!;
+      comp.push(cur);
+      for (const n of hubAdj.get(cur) ?? []) {
+        if (allowed.has(n) && !visited.has(n)) { visited.add(n); q.push(n); }
+      }
+    }
+    comps.push(comp);
+  }
+  comps.sort((a, b) => {
+    const aHas = preferredRoot && a.includes(preferredRoot) ? 1 : 0;
+    const bHas = preferredRoot && b.includes(preferredRoot) ? 1 : 0;
+    return bHas - aHas || b.length - a.length || a[0].localeCompare(b[0]);
+  });
+  return comps;
+}
+
 /**
- * Place newly-seen nodes incrementally without EVER moving any node already in `prev.pos`.
- * - Initial batch: clean radial tree per hub component + separation pass, then frozen.
- * - Subsequent updates: new hubs placed in the cleanest open spot near their parent hub;
- *   new dead-end exits placed in the widest open angular gap around their hub.
+ * Derive clean, collision-free exit positions around a hub:
+ * - Only placed in angular gaps NOT occupied by hub-to-hub edges (>= HUB_EDGE_CLEARANCE away).
+ * - Radius scales with exit count so adjacent exits are >= EXIT_ARC_GAP apart along the arc.
+ * - Falls back to a staggered 2nd ring if too many exits share one gap.
+ * - Manually pinned exits stay fixed where the user dropped them.
+ */
+function placeHubExitFan(
+  hubPos: Pt,
+  exits: string[],
+  hubEdgeAngles: number[],
+  pinned: Set<string>,
+  pos: Map<string, Pt>,
+) {
+  const unpinned = exits.filter((ex) => !pinned.has(ex));
+  if (unpinned.length === 0) return;
+
+  // Include pinned exits as occupied angles so unpinned exits avoid them too
+  const occupied = [...hubEdgeAngles];
+  for (const ex of exits) {
+    if (pinned.has(ex) && pos.has(ex)) {
+      const ep = pos.get(ex)!;
+      occupied.push(Math.atan2(ep.y - hubPos.y, ep.x - hubPos.x));
+    }
+  }
+
+  const n = unpinned.length;
+  if (occupied.length === 0) {
+    // Standalone hub (no hub-to-hub edges): distribute evenly around full 360°
+    const step = (Math.PI * 2) / n;
+    const reqR = n > 1 ? Math.max(SPOKE_BASE_RADIUS, EXIT_ARC_GAP / step) : SPOKE_BASE_RADIUS;
+    if (reqR <= SPOKE_MAX_SINGLE_RADIUS) {
+      for (let i = 0; i < n; i++) {
+        const ang = -Math.PI / 2 + i * step;
+        pos.set(unpinned[i], { x: hubPos.x + Math.cos(ang) * reqR, y: hubPos.y + Math.sin(ang) * reqR });
+      }
+    } else {
+      // Staggered 2-ring fan around full circle
+      const innerCount = Math.ceil(n / 2);
+      const outerCount = n - innerCount;
+      const innerStep = (Math.PI * 2) / innerCount;
+      for (let i = 0; i < innerCount; i++) {
+        const ang = -Math.PI / 2 + i * innerStep;
+        pos.set(unpinned[i], {
+          x: hubPos.x + Math.cos(ang) * SPOKE_BASE_RADIUS,
+          y: hubPos.y + Math.sin(ang) * SPOKE_BASE_RADIUS,
+        });
+      }
+      const outerR = SPOKE_BASE_RADIUS + SPOKE_RING_STEP;
+      for (let j = 0; j < outerCount; j++) {
+        const ang = -Math.PI / 2 + (j + 0.5) * innerStep;
+        pos.set(unpinned[innerCount + j], {
+          x: hubPos.x + Math.cos(ang) * outerR,
+          y: hubPos.y + Math.sin(ang) * outerR,
+        });
+      }
+    }
+    return;
+  }
+
+  // Compute all open angular gaps between occupied hub edges
+  const sorted = occupied.map((a) => Math.atan2(Math.sin(a), Math.cos(a))).sort((a, b) => a - b);
+  const gaps: { start: number; width: number; usableStart: number; usableWidth: number }[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    const b = i + 1 < sorted.length ? sorted[i + 1] : sorted[0] + Math.PI * 2;
+    const w = b - a;
+    const pad = Math.min(HUB_EDGE_CLEARANCE, w * 0.35);
+    const usableWidth = Math.max(0, w - 2 * pad);
+    gaps.push({ start: a, width: w, usableStart: a + pad, usableWidth });
+  }
+  gaps.sort((a, b) => b.usableWidth - a.usableWidth);
+
+  // Distribute exits across usable gaps proportionally so exits don't bunch on one side
+  const goodGaps = gaps.filter((g) => g.usableWidth >= 0.25);
+  const chosenGaps = goodGaps.length > 0 ? goodGaps : [gaps[0]];
+  const totalUsable = chosenGaps.reduce((s, g) => s + Math.max(0.1, g.usableWidth), 0);
+
+  const allocations: { gap: (typeof gaps)[number]; count: number }[] = [];
+  if (n === 1 || chosenGaps.length === 1) {
+    allocations.push({ gap: chosenGaps[0], count: n });
+  } else if (n === 2 && chosenGaps[1].usableWidth >= 1.35) {
+    // Two exits with two large open gaps (e.g. a hub between two hub edges): place one in each gap
+    allocations.push({ gap: chosenGaps[0], count: 1 }, { gap: chosenGaps[1], count: 1 });
+  } else if (n === 2 && chosenGaps[0].usableWidth >= 1.0) {
+    allocations.push({ gap: chosenGaps[0], count: n });
+  } else {
+    let remaining = n;
+    for (let gi = 0; gi < chosenGaps.length && remaining > 0; gi++) {
+      const g = chosenGaps[gi];
+      const ideal = Math.round((n * Math.max(0.1, g.usableWidth)) / totalUsable);
+      const count = gi === chosenGaps.length - 1 ? remaining : Math.min(remaining, Math.max(0, ideal));
+      if (count > 0) {
+        allocations.push({ gap: g, count });
+        remaining -= count;
+      }
+    }
+    if (remaining > 0) allocations[0].count += remaining;
+  }
+
+  let cursor = 0;
+  for (const { gap, count } of allocations) {
+    const mid = gap.usableStart + gap.usableWidth / 2;
+    if (count === 1) {
+      pos.set(unpinned[cursor++], {
+        x: hubPos.x + Math.cos(mid) * SPOKE_BASE_RADIUS,
+        y: hubPos.y + Math.sin(mid) * SPOKE_BASE_RADIUS,
+      });
+      continue;
+    }
+
+    // Spread evenly across the gap; give generous ~60° separation for 2–4 exits so dots and labels never crowd
+    const idealStep = Math.max(EXIT_ARC_GAP / SPOKE_BASE_RADIUS, 1.05); // ~60°
+    const maxSpread = Math.min(gap.usableWidth, Math.max(gap.usableWidth * 0.82, (count - 1) * idealStep));
+    const span = Math.min(gap.usableWidth, (count - 1) * idealStep);
+    const useSpan = count <= 4 ? Math.min(maxSpread, Math.max(span, Math.min(gap.usableWidth, (count - 1) * 1.1))) : gap.usableWidth;
+    const reqRadius = Math.max(SPOKE_BASE_RADIUS, ((count - 1) * EXIT_ARC_GAP) / Math.max(0.25, useSpan));
+
+    if (reqRadius <= SPOKE_MAX_SINGLE_RADIUS) {
+      const a0 = mid - useSpan / 2;
+      for (let i = 0; i < count && cursor < n; i++) {
+        const ang = a0 + (i / (count - 1)) * useSpan;
+        pos.set(unpinned[cursor++], {
+          x: hubPos.x + Math.cos(ang) * reqRadius,
+          y: hubPos.y + Math.sin(ang) * reqRadius,
+        });
+      }
+    } else {
+      // Too many exits for one ring in this gap: split into 2 concentric rings with staggered angles
+      const innerCount = Math.ceil(count / 2);
+      const outerCount = count - innerCount;
+      const a0 = gap.usableStart;
+      const usable = Math.max(0.3, gap.usableWidth);
+      const innerR = Math.min(
+        SPOKE_MAX_SINGLE_RADIUS,
+        Math.max(SPOKE_BASE_RADIUS, innerCount > 1 ? ((innerCount - 1) * EXIT_ARC_GAP) / usable : SPOKE_BASE_RADIUS),
+      );
+      const outerR = innerR + SPOKE_RING_STEP;
+      const innerAngles: number[] = [];
+      for (let i = 0; i < innerCount && cursor < n; i++) {
+        const frac = innerCount === 1 ? 0.5 : i / (innerCount - 1);
+        const ang = a0 + frac * usable;
+        innerAngles.push(ang);
+        pos.set(unpinned[cursor++], {
+          x: hubPos.x + Math.cos(ang) * innerR,
+          y: hubPos.y + Math.sin(ang) * innerR,
+        });
+      }
+      for (let j = 0; j < outerCount && cursor < n; j++) {
+        // Stagger halfway between inner ring angles
+        const ang =
+          innerAngles.length >= 2 && j < innerAngles.length - 1
+            ? (innerAngles[j] + innerAngles[j + 1]) / 2
+            : a0 + ((j + 0.5) / outerCount) * usable;
+        pos.set(unpinned[cursor++], {
+          x: hubPos.x + Math.cos(ang) * outerR,
+          y: hubPos.y + Math.sin(ang) * outerR,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Update Road Graph layout:
+ * - Hubs (and bridges) are strictly FROZEN once placed — adding a connection NEVER moves any existing hub.
+ * - Unpinned dead-end exits are derived cleanly from their parent hub so a hub's fan re-flows evenly
+ *   when exits are added or removed, without moving any hub.
  */
 export function updateRoadLayout(
   graph: RoadGraph,
   prev: RoadLayoutState,
   preferredRoot?: string | null,
 ): RoadLayoutState {
-  // Copy existing frozen positions verbatim — existing nodes NEVER move
   const pos = new Map<string, Pt>();
-  for (const [id, p] of prev.pos) pos.set(id, { x: p.x, y: p.y });
   const pinned = new Set(prev.pinned);
-  const exitParent = new Map(prev.exitParent);
+  const exitParent = new Map<string, string>();
 
-  // Build hub-only adjacency
+  // Copy ALL existing hub/bridge positions and manually pinned exit positions verbatim
+  for (const [id, p] of prev.pos) {
+    const role = graph.roles.get(id);
+    if (role !== 'exit' || pinned.has(id)) {
+      pos.set(id, { x: p.x, y: p.y });
+    }
+  }
+
   const hubAdj = new Map<string, string[]>();
   for (const h of graph.hubs) hubAdj.set(h, []);
   for (const c of graph.hubEdges) {
@@ -140,145 +449,64 @@ export function updateRoadLayout(
   }
   for (const nbs of hubAdj.values()) nbs.sort();
 
-  const isInitial = prev.pos.size === 0;
-  const newlyPlacedHubs = new Set<string>();
+  const hasConnections = graph.hubEdges.length > 0 || graph.exitEdges.length > 0 || graph.bridgeEdges.length > 0;
+  // Treat as initial batch until real connections have been laid out (prevents a pre-loaded solo `home`
+  // placeholder from throwing the whole first load into incremental fallback mode)
+  const isInitial = !prev.initialized && hasConnections;
+  let initialized = prev.initialized || isInitial;
 
   if (isInitial && graph.hubs.length > 0) {
-    // 1. Partition hubs into connected components
-    const visited = new Set<string>();
-    const comps: string[][] = [];
-    for (const h of graph.hubs) {
-      if (visited.has(h)) continue;
-      const comp: string[] = [];
-      const q = [h];
-      visited.add(h);
-      while (q.length) {
-        const cur = q.shift()!;
-        comp.push(cur);
-        for (const n of hubAdj.get(cur) ?? []) {
-          if (!visited.has(n)) { visited.add(n); q.push(n); }
-        }
-      }
-      comps.push(comp);
-    }
-    // Primary component (preferredRoot or largest) goes first at origin
-    comps.sort((a, b) => {
-      const aHas = preferredRoot && a.includes(preferredRoot) ? 1 : 0;
-      const bHas = preferredRoot && b.includes(preferredRoot) ? 1 : 0;
-      return bHas - aHas || b.length - a.length || a[0].localeCompare(b[0]);
-    });
+    pos.clear();
+    const comps = hubComponents(graph.hubs, hubAdj, preferredRoot);
+    // Pack disconnected components in a balanced 2D shelf so multi-component graphs stay compact (~4:3)
+    const fanMargin = 310;
+    const gap = 250;
+    let rowStartX = 0;
+    let rowX = 0;
+    let rowY = 0;
+    let rowMaxY = 0;
+    let maxRowWidth = 1800;
 
-    let nextOffsetX = 0;
-    for (const comp of comps) {
-      // Pick root: preferredRoot if in component, else highest-degree hub
-      const root =
-        preferredRoot && comp.includes(preferredRoot)
-          ? preferredRoot
-          : [...comp].sort((a, b) => (hubAdj.get(b)!.length - hubAdj.get(a)!.length) || a.localeCompare(b))[0];
-
-      // Build BFS spanning tree from root
-      const children = new Map<string, string[]>();
-      const parent = new Map<string, string>();
-      const seen = new Set([root]);
-      const order = [root];
-      for (let i = 0; i < order.length; i++) {
-        const u = order[i];
-        const ch: string[] = [];
-        for (const v of hubAdj.get(u) ?? []) {
-          if (!seen.has(v)) {
-            seen.add(v);
-            parent.set(v, u);
-            ch.push(v);
-            order.push(v);
-          }
-        }
-        children.set(u, ch);
-      }
-
-      // Subtree leaf weight for balanced angular wedges
-      const weight = new Map<string, number>();
-      for (let i = order.length - 1; i >= 0; i--) {
-        const u = order[i];
-        const ch = children.get(u)!;
-        weight.set(u, ch.length === 0 ? 1 : ch.reduce((s, c) => s + weight.get(c)!, 0));
-      }
-
-      const localPos = new Map<string, Pt>();
-      localPos.set(root, { x: 0, y: 0 });
-      const placeChildren = (u: string, a0: number, a1: number, depth: number) => {
-        const ch = children.get(u)!;
-        if (ch.length === 0) return;
-        const p = localPos.get(u)!;
-        const totalW = ch.reduce((s, c) => s + weight.get(c)!, 0);
-        let curA = a0;
-        for (const c of ch) {
-          const share = (a1 - a0) * (weight.get(c)! / totalW);
-          const mid = curA + share / 2;
-          const step = HUB_SPACING * (depth === 1 && ch.length > 4 ? 1.15 : 1);
-          localPos.set(c, { x: p.x + Math.cos(mid) * step, y: p.y + Math.sin(mid) * step });
-          // Spread grandchildren cleanly in a cone pointing outward
-          const cone = Math.min(Math.max(share * 1.15, 0.9), Math.PI * 1.35);
-          placeChildren(c, mid - cone / 2, mid + cone / 2, depth + 1);
-          curA += share;
-        }
-      };
-      placeChildren(root, -Math.PI, Math.PI, 1);
-
-      // Gentle relaxation ONLY within this fresh component to eliminate any hub crowding
-      const compSet = new Set(comp);
-      const compEdges = graph.hubEdges.filter((e) => compSet.has(e.from) && compSet.has(e.to));
-      for (let it = 0; it < 140; it++) {
-        const f = new Map(comp.map((id) => [id, { x: 0, y: 0 }]));
-        // Edge springs
-        for (const e of compEdges) {
-          const a = localPos.get(e.from)!;
-          const b = localPos.get(e.to)!;
-          const dx = b.x - a.x, dy = b.y - a.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const k = ((d - HUB_SPACING) / d) * 0.06;
-          f.get(e.from)!.x += dx * k; f.get(e.from)!.y += dy * k;
-          f.get(e.to)!.x -= dx * k; f.get(e.to)!.y -= dy * k;
-        }
-        // Repulsion between hubs so exit fans have plenty of room
-        for (let i = 0; i < comp.length; i++) {
-          for (let j = i + 1; j < comp.length; j++) {
-            const a = localPos.get(comp[i])!;
-            const b = localPos.get(comp[j])!;
-            const dx = b.x - a.x, dy = b.y - a.y;
-            const d2 = dx * dx + dy * dy;
-            const repDist = HUB_SPACING * 1.45;
-            if (d2 > repDist * repDist) continue;
-            const d = Math.sqrt(d2) || 1;
-            const push = ((repDist - d) / d) * 0.28;
-            f.get(comp[i])!.x -= dx * push; f.get(comp[i])!.y -= dy * push;
-            f.get(comp[j])!.x += dx * push; f.get(comp[j])!.y += dy * push;
-          }
-        }
-        for (const id of comp) {
-          if (id === root) continue;
-          const p = localPos.get(id)!, d = f.get(id)!;
-          p.x += Math.max(-24, Math.min(24, d.x));
-          p.y += Math.max(-24, Math.min(24, d.y));
-        }
-      }
-
-      // Pack component beside previously placed components
-      let minX = Infinity, maxX = -Infinity;
+    for (let ci = 0; ci < comps.length; ci++) {
+      const comp = comps[ci];
+      const localPos = layoutFreshHubComponent(comp, hubAdj, hubEdgesOf(graph), preferredRoot);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const p of localPos.values()) {
         if (p.x < minX) minX = p.x;
         if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
       }
-      const shiftX = pos.size === 0 ? 0 : nextOffsetX - minX + 440;
-      for (const [id, p] of localPos) {
-        pos.set(id, { x: p.x + shiftX, y: p.y });
-        newlyPlacedHubs.add(id);
+      const boxW = (maxX - minX) + fanMargin * 2;
+      const boxH = (maxY - minY) + fanMargin * 2;
+
+      if (ci === 0) {
+        maxRowWidth = Math.max(1800, boxW * 1.08);
+        for (const [id, p] of localPos) pos.set(id, { x: p.x, y: p.y });
+        rowStartX = minX - fanMargin;
+        rowX = rowStartX;
+        rowY = maxY + fanMargin + gap;
+        rowMaxY = rowY;
+      } else {
+        if (rowX > rowStartX && (rowX - rowStartX) + boxW > maxRowWidth) {
+          // Wrap to a new row cleanly below the previous row
+          rowX = rowStartX;
+          rowY = rowMaxY + gap;
+          rowMaxY = rowY + boxH;
+        } else {
+          rowMaxY = Math.max(rowMaxY, rowY + boxH);
+        }
+        const shiftX = rowX - (minX - fanMargin);
+        const shiftY = rowY - (minY - fanMargin);
+        for (const [id, p] of localPos) pos.set(id, { x: p.x + shiftX, y: p.y + shiftY });
+        rowX += boxW + gap;
       }
-      nextOffsetX = pos.size === localPos.size ? maxX : maxX + shiftX;
     }
   } else {
-    // Incremental placement for any newly added hubs (existing hubs NEVER move!)
+    // Incremental placement for newly added hubs (existing hubs NEVER move!)
     const unplaced = graph.hubs.filter((h) => !pos.has(h));
-    // Place hubs adjacent to already-placed hubs first (BFS order)
+
+    // 1. Place hubs connected to already-placed hubs in BFS order
     let progress = true;
     while (progress) {
       progress = false;
@@ -310,15 +538,14 @@ export function updateRoadLayout(
               if (a === pp || b === pp) continue;
               if (segCrosses(pp, cand, a, b)) crossings++;
             }
-            // Pull gently toward additional already-placed neighbors if this closes a loop
             let extraDist = 0;
             for (let j = 1; j < placedNbs.length; j++) {
               const np = pos.get(placedNbs[j])!;
               extraDist += Math.hypot(cand.x - np.x, cand.y - np.y);
             }
-            const clearBonus = Math.min(minHubD, MIN_HUB_DIST * 1.2);
+            const clearBonus = Math.min(minHubD, MIN_HUB_DIST * 1.15);
             const overlapPenalty = minHubD < MIN_HUB_DIST ? (MIN_HUB_DIST - minHubD) * 8 : 0;
-            const score = clearBonus - overlapPenalty - crossings * 260 - radius * 0.25 - extraDist * 0.15;
+            const score = clearBonus - overlapPenalty - crossings * 320 - radius * 0.2 - extraDist * 0.12;
             if (score > bestScore) {
               bestScore = score;
               bestPt = cand;
@@ -327,20 +554,29 @@ export function updateRoadLayout(
           if (bestScore > MIN_HUB_DIST * 0.85) break;
         }
         pos.set(h, bestPt);
-        newlyPlacedHubs.add(h);
         progress = true;
       }
     }
 
-    // Any completely disconnected new hubs go to the right of the current bounding box
-    let maxX = 0;
-    for (const p of pos.values()) if (p.x > maxX) maxX = p.x;
-    let slot = 0;
-    for (const h of unplaced) {
-      if (pos.has(h)) continue;
-      pos.set(h, { x: maxX + 440 + Math.floor(slot / 3) * HUB_SPACING, y: (slot % 3 - 1) * HUB_SPACING });
-      newlyPlacedHubs.add(h);
-      slot++;
+    // 2. Lay out any brand-new disconnected hub components cleanly beside the existing bounding box
+    const remaining = unplaced.filter((h) => !pos.has(h));
+    if (remaining.length > 0) {
+      let maxExistingX = pos.size === 0 ? -450 : -Infinity;
+      for (const p of pos.values()) if (p.x > maxExistingX) maxExistingX = p.x;
+      let nextRightX = maxExistingX + 230;
+      const newComps = hubComponents(remaining, hubAdj, preferredRoot);
+      for (const comp of newComps) {
+        const localPos = layoutFreshHubComponent(comp, hubAdj, graph.hubEdges, preferredRoot);
+        let minX = Infinity, maxX = -Infinity;
+        for (const p of localPos.values()) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+        }
+        const fanMargin = 230;
+        const shiftX = pos.size === 0 ? 0 : nextRightX - (minX - fanMargin) + 220;
+        for (const [id, p] of localPos) pos.set(id, { x: p.x + shiftX, y: p.y });
+        nextRightX = maxX + shiftX + fanMargin;
+      }
     }
   }
 
@@ -351,98 +587,30 @@ export function updateRoadLayout(
     if (nbs.length > 0) {
       const cx = nbs.reduce((s, p) => s + p.x, 0) / nbs.length;
       const cy = nbs.reduce((s, p) => s + p.y, 0) / nbs.length;
-      pos.set(b, { x: cx, y: cy + 36 });
+      pos.set(b, { x: cx, y: cy + 52 });
     }
   }
 
-  // Place dead-end exits around their parent hub (without moving any already-placed exit!)
+  // Derive dead-end exit fans around each hub (smoothly re-flows a hub's unpinned exits without moving any hub)
   for (const [hub, exits] of graph.exitsByHub) {
     const hp = pos.get(hub);
     if (!hp || exits.length === 0) continue;
     for (const ex of exits) exitParent.set(ex, hub);
 
-    const unplacedExits = exits.filter((ex) => !pos.has(ex));
-    if (unplacedExits.length === 0) continue;
-
-    // Collect occupied angles at this hub (hub-to-hub edges, bridges, AND any already-placed exits)
-    const occupiedAngles: number[] = [];
+    const hubEdgeAngles: number[] = [];
     for (const n of graph.adj.get(hub) ?? []) {
+      if (graph.roles.get(n) === 'exit') continue;
       const np = pos.get(n);
-      if (!np) continue;
-      occupiedAngles.push(Math.atan2(np.y - hp.y, np.x - hp.x));
+      if (np) hubEdgeAngles.push(Math.atan2(np.y - hp.y, np.x - hp.x));
     }
-
-    if (unplacedExits.length === exits.length) {
-      // Fresh fan: spread all exits across the widest open angular gap(s) away from hub edges
-      const n = unplacedExits.length;
-      if (occupiedAngles.length === 0) {
-        for (let i = 0; i < n; i++) {
-          const ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
-          const r = n > 5 && i % 2 === 1 ? SPOKE_RADIUS + 24 : SPOKE_RADIUS;
-          pos.set(unplacedExits[i], { x: hp.x + Math.cos(ang) * r, y: hp.y + Math.sin(ang) * r });
-        }
-      } else {
-        // Build all open angular gaps between occupied hub-edge angles so hubs with many exits can use multiple gaps if needed
-        const sorted = [...occupiedAngles].map((a) => Math.atan2(Math.sin(a), Math.cos(a))).sort((a, b) => a - b);
-        const gaps: { start: number; width: number }[] = [];
-        for (let i = 0; i < sorted.length; i++) {
-          const a = sorted[i];
-          const b = i + 1 < sorted.length ? sorted[i + 1] : sorted[0] + Math.PI * 2;
-          gaps.push({ start: a, width: b - a });
-        }
-        gaps.sort((a, b) => b.width - a.width);
-
-        // If the widest gap can comfortably fit all exits (~26 deg each + edge margins), keep them in one clean fan;
-        // otherwise distribute across the top gaps proportionally to their angular width.
-        const edgePad = 0.34;
-        const widestUsable = Math.max(0, gaps[0].width - 2 * edgePad);
-        const minSpacing = 0.44;
-        const allocations: { gap: { start: number; width: number }; count: number }[] = [];
-        if (n <= 1 || widestUsable >= (n - 1) * minSpacing || gaps.length === 1) {
-          allocations.push({ gap: gaps[0], count: n });
-        } else {
-          const usableGaps = gaps.filter((g) => g.width > edgePad * 2 + 0.15);
-          const chosen = usableGaps.length > 0 ? usableGaps : [gaps[0]];
-          const totalW = chosen.reduce((s, g) => s + Math.max(0.1, g.width - 2 * edgePad), 0);
-          let remaining = n;
-          for (let gIdx = 0; gIdx < chosen.length; gIdx++) {
-            const g = chosen[gIdx];
-            const share =
-              gIdx === chosen.length - 1
-                ? remaining
-                : Math.min(remaining, Math.max(1, Math.round((n * Math.max(0.1, g.width - 2 * edgePad)) / totalW)));
-            if (share > 0) allocations.push({ gap: g, count: share });
-            remaining -= share;
-            if (remaining <= 0) break;
-          }
-        }
-
-        let cursor = 0;
-        for (const { gap, count } of allocations) {
-          const pad = Math.min(edgePad, gap.width * 0.18);
-          const usable = Math.max(0.25, gap.width - 2 * pad);
-          const start = gap.start + pad;
-          for (let i = 0; i < count && cursor < n; i++) {
-            const frac = count === 1 ? 0.5 : i / (count - 1);
-            const ang = start + frac * usable;
-            const r = count > 4 && i % 2 === 1 ? SPOKE_RADIUS + 26 : SPOKE_RADIUS;
-            pos.set(unplacedExits[cursor++], { x: hp.x + Math.cos(ang) * r, y: hp.y + Math.sin(ang) * r });
-          }
-        }
-      }
-    } else {
-      // Incremental exit addition: place each new exit into the current widest gap without moving existing exits
-      const currentAngles = [...occupiedAngles];
-      for (const ex of unplacedExits) {
-        const gap = widestAngularGap(currentAngles);
-        const ang = gap.center;
-        pos.set(ex, { x: hp.x + Math.cos(ang) * SPOKE_RADIUS, y: hp.y + Math.sin(ang) * SPOKE_RADIUS });
-        currentAngles.push(ang);
-      }
-    }
+    placeHubExitFan(hp, exits, hubEdgeAngles, pinned, pos);
   }
 
-  return { pos, pinned, exitParent };
+  return { pos, pinned, exitParent, initialized };
+}
+
+function hubEdgesOf(graph: RoadGraph): Connection[] {
+  return graph.hubEdges;
 }
 
 /** Drag/pin a node to a new position. Moving a hub carries its unpinned dead-end exits along with it. */
@@ -468,7 +636,7 @@ export function moveRoadNode(
       if (ep) pos.set(ex, { x: ep.x + dx, y: ep.y + dy });
     }
   }
-  return { pos, pinned, exitParent: state.exitParent };
+  return { ...state, pos, pinned };
 }
 
 /** BFS hop distance from a focal node across active connections. */

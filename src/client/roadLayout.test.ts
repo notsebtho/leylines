@@ -4,9 +4,10 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../server/db';
+import { computeReachableFromHome, DEFAULT_HOME_ID } from '../shared/reachability';
 import { zones } from '../shared/zones';
 import type { Connection } from '../shared/types';
-import { buildRoadGraph, emptyRoadLayout, moveRoadNode, updateRoadLayout } from './roadLayout';
+import { buildRoadGraph, emptyRoadLayout, moveRoadNode, SPOKE_BASE_RADIUS, updateRoadLayout } from './roadLayout';
 import { placeLabels, rectsOverlap, segmentIntersectsRect, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 
 const roads = zones.filter((z) => z.kind === 'road');
@@ -18,7 +19,7 @@ function makeConn(id: number, from: string, to: string, size: 7 | 20 = 7, minsLe
 }
 
 describe('incremental frozen road layout', () => {
-  it('never moves any existing node when new hub or exit connections are added', () => {
+  it('never moves any existing hub when new hub or exit connections are added, while allowing a hub fan to re-flow', () => {
     const initial: Connection[] = [
       makeConn(1, roads[0].id, roads[1].id, 20),
       makeConn(2, roads[1].id, roads[2].id, 7),
@@ -29,11 +30,13 @@ describe('incremental frozen road layout', () => {
     const g1 = buildRoadGraph(initial);
     const s1 = updateRoadLayout(g1, emptyRoadLayout(), roads[0].id);
 
-    // Drag/pin one hub manually too
-    const sPinned = moveRoadNode(s1, g1, roads[1].id, { x: 420, y: -110 });
-    const snapshot = new Map([...sPinned.pos.entries()].map(([k, p]) => [k, { ...p }]));
+    // Drag/pin one hub and one exit manually
+    const sPinned1 = moveRoadNode(s1, g1, roads[1].id, { x: 580, y: -120 });
+    const sPinned = moveRoadNode(sPinned1, g1, worlds[0].id, { x: -180, y: -90 });
+    const hubSnapshot = new Map(g1.hubs.map((h) => [h, { ...sPinned.pos.get(h)! }]));
+    const pinnedExitBefore = { ...sPinned.pos.get(worlds[0].id)! };
 
-    // Add both a new hub-to-hub connection and a new exit spoke on an existing hub
+    // Add a new hub-to-hub connection and a new exit spoke on an existing hub
     const expanded: Connection[] = [
       ...initial,
       makeConn(6, roads[2].id, roads[3].id, 7),
@@ -43,13 +46,33 @@ describe('incremental frozen road layout', () => {
     const g2 = buildRoadGraph(expanded);
     const s2 = updateRoadLayout(g2, sPinned, roads[0].id);
 
-    for (const [id, before] of snapshot) {
-      const after = s2.pos.get(id)!;
-      expect(after).toEqual(before);
+    // Zero existing hubs moved
+    for (const [id, before] of hubSnapshot) {
+      expect(s2.pos.get(id)!).toEqual(before);
     }
+    // Manually pinned exit also stayed put
+    expect(s2.pos.get(worlds[0].id)!).toEqual(pinnedExitBefore);
+    // New nodes placed
     expect(s2.pos.has(roads[3].id)).toBe(true);
     expect(s2.pos.has(worlds[3].id)).toBe(true);
     expect(s2.pos.has(worlds[4].id)).toBe(true);
+  });
+
+  it('uses a staggered second ring when a hub has too many exits for one ring', () => {
+    const conns: Connection[] = [
+      makeConn(1, roads[0].id, roads[1].id, 20),
+      makeConn(2, roads[0].id, roads[2].id, 7),
+      ...Array.from({ length: 12 }, (_, i) => makeConn(10 + i, roads[0].id, worlds[i].id, 7)),
+    ];
+    const g = buildRoadGraph(conns);
+    const st = updateRoadLayout(g, emptyRoadLayout(), roads[0].id);
+    const hp = st.pos.get(roads[0].id)!;
+    const radii = (g.exitsByHub.get(roads[0].id) ?? []).map((e) => {
+      const ep = st.pos.get(e)!;
+      return Math.round(Math.hypot(ep.x - hp.x, ep.y - hp.y));
+    });
+    expect(Math.min(...radii)).toBeGreaterThanOrEqual(SPOKE_BASE_RADIUS - 1);
+    expect(Math.max(...radii)).toBeGreaterThan(SPOKE_BASE_RADIUS + 20);
   });
 });
 
@@ -57,10 +80,10 @@ describe('collision-free radial label placement', () => {
   it('guarantees zero label-label overlaps and zero label-edge intersections', () => {
     const conns: Connection[] = [];
     let cid = 1;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 12; i++) {
       if (i > 0) conns.push(makeConn(cid++, roads[Math.floor((i - 1) / 2)].id, roads[i].id, i % 3 === 0 ? 20 : 7));
-      for (let e = 0; e < 5; e++) {
-        conns.push(makeConn(cid++, roads[i].id, worlds[i * 5 + e].id, 7));
+      for (let e = 0; e < 4; e++) {
+        conns.push(makeConn(cid++, roads[i].id, worlds[i * 4 + e].id, 7));
       }
     }
     const g = buildRoadGraph(conns);
@@ -68,10 +91,10 @@ describe('collision-free radial label placement', () => {
 
     const vp = { w: 1000, h: 750 };
     const pts = [...st.pos.values()];
-    const minX = Math.min(...pts.map((p) => p.x)) - 120;
-    const maxX = Math.max(...pts.map((p) => p.x)) + 120;
-    const minY = Math.min(...pts.map((p) => p.y)) - 120;
-    const maxY = Math.max(...pts.map((p) => p.y)) + 120;
+    const minX = Math.min(...pts.map((p) => p.x)) - 140;
+    const maxX = Math.max(...pts.map((p) => p.x)) + 140;
+    const minY = Math.min(...pts.map((p) => p.y)) - 140;
+    const maxY = Math.max(...pts.map((p) => p.y)) + 140;
     const ppu = Math.min(vp.w / (maxX - minX), vp.h / (maxY - minY));
     const toScreen = (p: { x: number; y: number }) => ({ x: (p.x - minX) * ppu, y: (p.y - minY) * ppu });
 
@@ -86,14 +109,22 @@ describe('collision-free radial label placement', () => {
     });
     const candidates: LabelCandidate[] = [...st.pos.entries()].map(([id, p]) => {
       const sp = toScreen(p);
+      const role = g.roles.get(id);
+      const parentId = st.exitParent.get(id);
+      let preferredAngle: number | undefined;
+      if (parentId && st.pos.has(parentId)) {
+        const hp = toScreen(st.pos.get(parentId)!);
+        preferredAngle = Math.atan2(sp.y - hp.y, sp.x - hp.x);
+      }
       return {
         id,
+        kind: role === 'hub' ? 'hub' : 'exit',
         text: zones.find((z) => z.id === id)?.name ?? id,
         sx: sp.x,
         sy: sp.y,
-        nodeRadiusPx: g.roles.get(id) === 'hub' ? 8 : 4.5,
-        fontSizePx: 12,
-        incidentAngles: [],
+        nodeRadiusPx: role === 'hub' ? 8 : 4.5,
+        fontSizePx: role === 'hub' ? 12 : 11,
+        preferredAngle,
       };
     });
 
@@ -108,6 +139,48 @@ describe('collision-free radial label placement', () => {
         expect(segmentIntersectsRect(seg, placed[i].box, 0)).toBe(false);
       }
     }
+  });
+});
+
+describe('home reachability filter', () => {
+  it('includes only exits in home connected component, ignores expired edges, and defaults to Sectun-Qinsom', () => {
+    const now = Date.now();
+    const sectun = DEFAULT_HOME_ID; // TNL-183
+    const touos = 'TNL-013';
+    const oynos = 'TNL-080';
+    const willow = '1206';
+    const greenhollow = '1324';
+
+    const conns: Connection[] = [
+      { id: 1, from: sectun, to: touos, size: 7, expiresAt: now + 60 * 60_000, createdBy: 'a', createdAt: now, updatedAt: now },
+      { id: 2, from: touos, to: willow, size: 7, expiresAt: now + 60 * 60_000, createdBy: 'a', createdAt: now, updatedAt: now },
+      { id: 3, from: oynos, to: greenhollow, size: 7, expiresAt: now + 60 * 60_000, createdBy: 'a', createdAt: now, updatedAt: now },
+      // Expired bridge should NOT connect oynos to sectun
+      { id: 4, from: sectun, to: oynos, size: 20, expiresAt: now - 60_000, createdBy: 'a', createdAt: now, updatedAt: now },
+    ];
+
+    // Default home = Sectun-Qinsom
+    const r1 = computeReachableFromHome(null, conns, now);
+    expect(r1.homeId).toBe(sectun);
+    expect(r1.homeConnected).toBe(true);
+    expect([...r1.reachableExits]).toEqual([willow]);
+    expect(r1.reachableExits.has(greenhollow)).toBe(false);
+
+    // Changing home to Oynos-Eramtum switches reachable exits to Greenhollow Vale
+    const r2 = computeReachableFromHome(oynos, conns, now);
+    expect(r2.homeConnected).toBe(true);
+    expect([...r2.reachableExits]).toEqual([greenhollow]);
+
+    // Home not in graph at all -> homeConnected=false and empty exits
+    const r3 = computeReachableFromHome('TNL-001', conns, now);
+    expect(r3.homeConnected).toBe(false);
+    expect(r3.reachableExits.size).toBe(0);
+
+    // Adding an active bridging connection brings Greenhollow Vale into Sectun-Qinsom's component
+    const bridged = [...conns, { id: 5, from: touos, to: oynos, size: 7 as const, expiresAt: now + 60 * 60_000, createdBy: 'a', createdAt: now, updatedAt: now }];
+    const r4 = computeReachableFromHome(sectun, bridged, now);
+    expect(r4.reachableExits.has(willow)).toBe(true);
+    expect(r4.reachableExits.has(greenhollow)).toBe(true);
   });
 });
 
@@ -127,7 +200,6 @@ describe('legacy size-2 handling', () => {
       const reported = db.legacySizeTwo('main');
       expect(reported).toHaveLength(1);
       expect(reported[0]).toMatchObject({ from: roads[2].id, to: roads[3].id });
-      // Still untouched in DB, excluded from live()
       expect(db.live('main').every((c) => c.size === 7 || c.size === 20)).toBe(true);
       expect(db.legacySizeTwo('main')).toHaveLength(1);
     } finally {

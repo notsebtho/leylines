@@ -35,7 +35,7 @@ interface Props {
   onRouteAnchors?: (anchors: Map<string, Pt>) => void;
 }
 
-const COLLAPSE_ZOOM = 0.6;
+const COLLAPSE_ZOOM = 0.48;
 const LOCAL_HUB_HOPS = 3;
 const LOCAL_EXIT_HOPS = 2;
 
@@ -74,8 +74,8 @@ export function RoadGraph({
   onRouteAnchors,
 }: Props) {
   const extraHubs = useMemo(
-    () => (home && zoneById.get(home)?.kind === 'road' ? [home] : []),
-    [home],
+    () => (conns.length === 0 && home && zoneById.get(home)?.kind === 'road' ? [home] : []),
+    [conns.length, home],
   );
   const graph = useMemo(() => buildRoadGraph(conns, extraHubs), [conns, extraHubs]);
 
@@ -108,8 +108,8 @@ export function RoadGraph({
     return () => ro.disconnect();
   }, []);
 
-  // Frame a set of world points cleanly into the current viewport
-  const framePoints = (pts: Pt[], pad = 160, minSpanW = 520, minSpanH = 420) => {
+  // Frame a set of world points cleanly into the current viewport, leaving guaranteed screen-px margin for outer labels
+  const framePoints = (pts: Pt[], pad = 160, minSpanW = 520, minSpanH = 420, marginPxX = 0, marginPxY = 0) => {
     if (!pts.length) return;
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
@@ -119,17 +119,28 @@ export function RoadGraph({
     const maxY = Math.max(...ys) + pad;
     const spanW = Math.max(minSpanW, maxX - minX);
     const spanH = Math.max(minSpanH, maxY - minY);
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+
+    if (marginPxX > 0 || marginPxY > 0) {
+      const availW = Math.max(200, px.w - 2 * marginPxX);
+      const availH = Math.max(200, px.h - 2 * marginPxY);
+      const scale = Math.min(availW / spanW, availH / spanH);
+      const w = px.w / scale;
+      const h = px.h / scale;
+      setView({ x: cx - w / 2, y: cy - h / 2, w, h });
+      return;
+    }
+
     const aspect = px.w / Math.max(1, px.h);
     let w = spanW;
     let h = spanH;
     if (w / h < aspect) w = h * aspect;
     else h = w / aspect;
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
     setView({ x: cx - w / 2, y: cy - h / 2, w, h });
   };
 
-  const fitAll = () => framePoints([...layout.pos.values()], 160);
+  const fitAll = () => framePoints([...layout.pos.values()], 15, 480, 380, 105, 68);
 
   // Focal node for 2–3 hop local detail
   const focalId = useMemo(() => {
@@ -156,17 +167,18 @@ export function RoadGraph({
     if (framedRef.current || conns.length === 0 || layout.pos.size < 2 || px.w <= 1) return;
     framedRef.current = true;
     if (isSmallGraph) {
-      framePoints([...layout.pos.values()], 140, 420, 320);
+      // Reserve ~105px horizontal & ~68px vertical screen margin so outer exit labels fit cleanly inside Panel A
+      framePoints([...layout.pos.values()], 15, 480, 380, 105, 68);
       return;
     }
     const localHubPts = graph.hubs
       .filter((h) => (hops.get(h) ?? 99) <= LOCAL_HUB_HOPS && layout.pos.has(h))
       .map((h) => layout.pos.get(h)!);
     if (localHubPts.length >= 2) {
-      // Ensure default zoom starts below COLLAPSE_ZOOM (0.60) so zoomed-out "Name +N" collapse is active
-      const minW = px.w / 0.44;
-      const minH = px.h / 0.44;
-      framePoints(localHubPts, 340, minW, minH);
+      // Ensure default zoom starts below COLLAPSE_ZOOM (0.48) so zoomed-out "Name +N" collapse is active
+      const minW = px.w / 0.34;
+      const minH = px.h / 0.34;
+      framePoints(localHubPts, 420, minW, minH);
     } else {
       fitAll();
     }
@@ -182,7 +194,7 @@ export function RoadGraph({
     const parentHub = layout.exitParent.get(focus.id) ?? (graph.roles.get(focus.id) === 'hub' ? focus.id : null);
     if (parentHub) setExpandedHubs((prev) => (prev.has(parentHub) ? prev : new Set(prev).add(parentHub)));
     setView((v) => {
-      const targetW = Math.min(v.w, px.w / 0.85);
+      const targetW = Math.min(v.w, px.w / 0.62);
       const targetH = (targetW / Math.max(1, px.w)) * px.h;
       return { x: p.x - targetW / 2, y: p.y - targetH / 2, w: targetW, h: targetH };
     });
@@ -353,7 +365,6 @@ export function RoadGraph({
     const addInc = (id: string, ang: number) => {
       (incidentByNode.get(id) ?? incidentByNode.set(id, []).get(id)!).push(ang);
     };
-
     for (const c of visibleConns) {
       const pa = toScreen(layout.pos.get(c.from)!);
       const pb = toScreen(layout.pos.get(c.to)!);
@@ -385,6 +396,7 @@ export function RoadGraph({
       }
       return {
         id,
+        kind: meta.role === 'hub' ? 'hub' : 'exit',
         text,
         sx: sp.x,
         sy: sp.y,
@@ -395,7 +407,7 @@ export function RoadGraph({
       };
     };
 
-    // Strict priority order: selected > hubs > hovered > rest (exits)
+    // Strict priority order: selected (+ route) > hubs > hovered > selected hub's exits > rest (local exits)
     const seen = new Set<string>();
     const ordered: LabelCandidate[] = [];
     const push = (id: string | null | undefined) => {
@@ -410,7 +422,7 @@ export function RoadGraph({
       for (const step of route) push(step.zone.id);
     }
 
-    // 2. Local hubs (sorted by hop distance, then degree)
+    // 2. Local hubs (sorted by hop distance, then degree) — every local hub gets a label (above by default)
     const localHubs = graph.hubs
       .filter((h) => nodeMeta.get(h)?.local)
       .sort((a, b) => {
@@ -424,7 +436,12 @@ export function RoadGraph({
     // 3. Hovered (even if outside local radius)
     push(hoveredNodeId);
 
-    // 4. Rest (local visible exits & bridges, closest first)
+    // 4. Exits of the selected hub (guaranteed label priority when its hub is selected)
+    if (selected && graph.exitsByHub.has(selected.id)) {
+      for (const ex of graph.exitsByHub.get(selected.id)!) push(ex);
+    }
+
+    // 5. Rest (local visible exits & bridges, closest first)
     const localExits = visibleNodeIds
       .filter((id) => !seen.has(id) && nodeMeta.get(id)?.local)
       .sort((a, b) => (hops.get(a) ?? 99) - (hops.get(b) ?? 99));
