@@ -1,4 +1,4 @@
-import type { Connection, DeleteReason, MemberStats, NewConnection } from '../shared/types';
+import type { AuthStatus, AuthUser, Connection, DeleteReason, MemberStats, NewConnection } from '../shared/types';
 
 export const MAP_ID = 'main';
 
@@ -12,9 +12,14 @@ export function getUser(): string {
 }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const devUser = getUser();
+  if (devUser) headers['x-user'] = devUser;
   const res = await fetch(url, {
     method,
-    headers: { 'content-type': 'application/json', 'x-user': getUser() },
+    credentials: 'same-origin',
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
@@ -23,6 +28,9 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 export const api = {
+  me: () => call<AuthStatus>('GET', `/api/auth/me?map=${MAP_ID}`),
+  setIgn: (ign: string | null) => call<{ user: AuthUser }>('PUT', `/api/auth/me?map=${MAP_ID}`, { ign }),
+  logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
   map: () => call<{ id: string; name: string; home: string | null }>('GET', `/api/maps/${MAP_ID}`),
   setHome: (home: string | null) => call<{ home: string | null }>('PUT', `/api/maps/${MAP_ID}/home`, { home }),
   list: () => call<Connection[]>('GET', `/api/maps/${MAP_ID}/connections`),

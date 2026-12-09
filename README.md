@@ -34,6 +34,22 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
 - **Guild home**: set once in Settings (shared with the whole map); the Home button centers on it.
 - **Live updates** to every open map over server-sent events.
 
+## Discord sign-in & access
+
+Copy `.env.example` to `.env` (or `.env.local` for dev) and fill in your Discord application credentials
+from https://discord.com/developers/applications:
+
+- Add your callback URL under **OAuth2 → Redirects**:
+  - Production: `https://leylines.rest/api/auth/discord/callback`
+  - Local dev: `http://localhost:5173/api/auth/discord/callback`
+- Set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `PUBLIC_URL`, and `DISCORD_GUILD_ID`.
+- Optionally set `DISCORD_VIEW_ROLE_IDS`, `DISCORD_EDIT_ROLE_IDS`, `DISCORD_ADMIN_ROLE_IDS`, or
+  `DISCORD_ADMIN_USER_IDS` (comma-separated IDs). If no role lists are set, every member of
+  `DISCORD_GUILD_ID` gets edit access, and the server owner gets admin access. Additional per-map grants
+  can also be added to the `map_access` table.
+- In local dev (`NODE_ENV !== 'production'`), leaving `DISCORD_CLIENT_ID` unset falls back to a local
+  display-name input in Settings.
+
 ## Zone data
 
 `data/zones.json` and `data/zone-details.json` are built from the static game-file dumps at
@@ -44,6 +60,4 @@ https://github.com/ao-data/ao-bin-dumps. Re-run after a game patch:
 
 ## Not done yet
 
-- Discord sign-in (today the client sends a display name) and map access: the `map_access` table
-  is in place for guild / role / user grants with view, edit or admin.
 - Several maps per server, install-as-app (PWA), hideout markers, deploy config.

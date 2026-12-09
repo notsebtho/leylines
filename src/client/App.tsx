@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
-import type { Connection } from '../shared/types';
+import type { AuthStatus, Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import { formatMinutes } from '../shared/parse';
 import { api, getUser } from './api';
@@ -19,13 +19,38 @@ const store = {
 
 type Tab = 'add' | 'route' | 'zone' | 'stats' | 'settings';
 const TAB_LABEL: Record<Tab, string> = { add: 'Add', route: 'Route', zone: 'Zone', stats: 'Stats', settings: 'Settings' };
+const ACCESS_LABEL = { none: 'No access', view: 'Viewer', edit: 'Editor', admin: 'Admin' } as const;
+
+function DiscordIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+    </svg>
+  );
+}
+
+function readAuthError(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const err = params.get('auth_error');
+  if (err) {
+    params.delete('auth_error');
+    const qs = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+  }
+  return err;
+}
 
 export function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [authError, setAuthError] = useState<string | null>(() => readAuthError());
   const [conns, setConns] = useState<Connection[]>([]);
   const [now, setNow] = useState(Date.now());
-  const [tab, setTab] = useState<Tab>(getUser() ? 'add' : 'settings');
+  const [tab, setTab] = useState<Tab>('add');
   const [mode, setMode] = useState<EntryMode>(() => (store.get('rm.mode') as EntryMode) || 'form');
-  const [user, setUser] = useState(getUser());
+  const [devUser, setDevUser] = useState(getUser());
+  const [ignDraft, setIgnDraft] = useState('');
+  const [ignStatus, setIgnStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [ignBusy, setIgnBusy] = useState(false);
   const [from, setFromState] = useState<Zone | null>(() => zoneById.get(store.get('rm.from') ?? '') ?? null);
   const [selected, setSelected] = useState<Zone | null>(null);
   const [route, setRoute] = useState<RouteStep[] | null>(null);
@@ -38,6 +63,25 @@ export function App() {
   const saveHome = (id: string | null) => api.setHome(id).then((r) => setHome(r.home)).catch((e) => alertLine(e));
 
   useEffect(() => {
+    api.me()
+      .then((res) => {
+        setAuth(res);
+        if (res.user) setIgnDraft(res.user.ign ?? '');
+        if (res.authMode === 'dev') setTab(getUser() ? 'add' : 'settings');
+        else if (res.user && res.user.access === 'view') setTab('route');
+      })
+      .catch((e) => {
+        setAuthError((e as Error).message);
+        setAuth({ authMode: 'discord', user: null });
+      });
+  }, []);
+
+  const hasAccess = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && auth.user.access !== 'none'));
+  const canEdit = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && (auth.user.access === 'edit' || auth.user.access === 'admin')));
+  const canSetHome = auth !== null && (auth.authMode === 'dev' || Boolean(auth.user?.canSetHome));
+
+  useEffect(() => {
+    if (!hasAccess) return;
     api.map().then((m) => { setHome(m.home); if (m.home) center(m.home); }).catch(() => {});
     api.list().then(setConns).catch(() => {});
     const stop = api.stream((m) => {
@@ -46,11 +90,92 @@ export function App() {
     });
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => { stop(); clearInterval(t); };
-  }, []);
+  }, [hasAccess]);
+
+  const logout = async () => {
+    await api.logout().catch(() => {});
+    setConns([]);
+    setHome(null);
+    setAuth({ authMode: 'discord', user: null });
+  };
+
+  const saveIgn = async (value: string | null) => {
+    setIgnBusy(true);
+    setIgnStatus(null);
+    try {
+      const { user } = await api.setIgn(value);
+      setAuth((a) => (a ? { ...a, user } : a));
+      setIgnDraft(user.ign ?? '');
+      setIgnStatus({ ok: true, text: user.ign ? `Showing as ${user.displayName}` : `Using Discord name (${user.discordName})` });
+      api.list().then(setConns).catch(() => {});
+    } catch (e) {
+      setIgnStatus({ ok: false, text: (e as Error).message });
+    } finally {
+      setIgnBusy(false);
+    }
+  };
+
+  if (!auth) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <h1>Leylines</h1>
+          <p className="muted">Loading…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (auth.authMode === 'discord' && !auth.user) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <h1>Leylines</h1>
+          <p className="muted">Roads of Avalon mapper. Sign in with Discord to access the map.</p>
+          {authError && <p className="err">{authError}</p>}
+          <a className="discord-btn" href="/api/auth/discord">
+            <DiscordIcon /> Sign in with Discord
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (auth.authMode === 'discord' && auth.user && auth.user.access === 'none') {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <h1>Leylines</h1>
+          <div className="profile-card">
+            {auth.user.avatarUrl
+              ? <img className="avatar" src={auth.user.avatarUrl} alt="" />
+              : <span className="avatar fallback">{auth.user.displayName.slice(0, 1).toUpperCase()}</span>}
+            <div>
+              <strong>{auth.user.displayName}</strong>
+              <div className="muted small">@{auth.user.username}</div>
+            </div>
+          </div>
+          <p className="muted">You're signed in, but this Discord account doesn't have access to this map yet. Make sure you're in the guild Discord server with the required role.</p>
+          <div className="row">
+            <a className="discord-btn" href="/api/auth/discord">Check again</a>
+            <button className="secondary" onClick={logout}>Sign out</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const live = conns.filter((c) => c.expiresAt > now);
   const here = from ? live.filter((c) => c.from === from.id || c.to === from.id) : [];
   const homeZone = home ? zoneById.get(home) ?? null : null;
-  const tabs: Tab[] = selected ? ['add', 'route', 'zone', 'stats', 'settings'] : ['add', 'route', 'stats', 'settings'];
+  const tabs: Tab[] = [
+    ...(canEdit ? (['add'] as Tab[]) : []),
+    'route',
+    ...(selected ? (['zone'] as Tab[]) : []),
+    'stats',
+    'settings',
+  ];
+  const activeTab = tabs.includes(tab) ? tab : tabs[0];
 
   return (
     <div className="app">
@@ -61,10 +186,10 @@ export function App() {
         </header>
         <nav className="tabs">
           {tabs.map((t) => (
-            <button key={t} className={t === tab ? 'on' : ''} onClick={() => setTab(t)}>{TAB_LABEL[t]}</button>
+            <button key={t} className={t === activeTab ? 'on' : ''} onClick={() => setTab(t)}>{TAB_LABEL[t]}</button>
           ))}
         </nav>
-        {tab === 'add' && (
+        {activeTab === 'add' && canEdit && (
           <>
             <Entry mode={mode} from={from} setFrom={setFrom} />
             {from && (
@@ -93,38 +218,82 @@ export function App() {
             )}
           </>
         )}
-        {tab === 'route' && <RoutePanel conns={live} start={from ?? homeZone} target={routeTo} onRoute={setRoute} now={now} />}
-        {tab === 'zone' && selected && (
+        {activeTab === 'route' && <RoutePanel conns={live} start={from ?? homeZone} target={routeTo} onRoute={setRoute} now={now} />}
+        {activeTab === 'zone' && selected && (
           <ZonePanel
             zone={selected} conns={live} now={now} isHome={selected.id === home}
+            canEdit={canEdit} canSetHome={canSetHome}
             onFrom={() => { setFrom(selected); setTab('add'); }}
             onRouteTo={() => { setRouteTo((r) => ({ zone: selected, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
             onSetHome={() => saveHome(selected.id)}
             onPick={(z) => { openZone(z); center(z.id); }}
           />
         )}
-        {tab === 'stats' && <Stats />}
-        {tab === 'settings' && (
+        {activeTab === 'stats' && <Stats />}
+        {activeTab === 'settings' && (
           <div className="entry">
-            <label className="field"><span>Your in-game name</span>
-              <input value={user} onChange={(e) => { setUser(e.target.value); store.set('rm.user', e.target.value.trim()); }} placeholder="Shown on your entries" />
-            </label>
-            <p className="muted small">Discord sign-in replaces this before launch.</p>
-            <div className="field"><span>Entry mode</span>
-              <div className="seg">
-                <button className={mode === 'form' ? 'on' : ''} onClick={() => { setMode('form'); store.set('rm.mode', 'form'); }}>Form</button>
-                <button className={mode === 'line' ? 'on' : ''} onClick={() => { setMode('line'); store.set('rm.mode', 'line'); }}>Line (power user)</button>
-              </div>
-            </div>
-            <p className="muted small">
-              {mode === 'form' ? 'Pick zones from a list, then enter the time and size.' : 'One line: zone words, time left, optional size (7 if left out). Example: qii nus 4:12. Start with "zone >" to set where you are.'}
-            </p>
-            <ZonePicker label="Our home (shared with the whole map)" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="e.g. your hideout zone" />
+            {auth.authMode === 'discord' && auth.user ? (
+              <>
+                <div className="profile-card">
+                  {auth.user.avatarUrl
+                    ? <img className="avatar" src={auth.user.avatarUrl} alt="" />
+                    : <span className="avatar fallback">{auth.user.displayName.slice(0, 1).toUpperCase()}</span>}
+                  <div className="profile-info">
+                    <strong>{auth.user.displayName}</strong>
+                    <div className="muted small">
+                      @{auth.user.username} <span className="access-tag">{ACCESS_LABEL[auth.user.access]}</span>
+                    </div>
+                  </div>
+                  <button className="ghost" onClick={logout}>Sign out</button>
+                </div>
+                <form className="field" onSubmit={(e) => { e.preventDefault(); saveIgn(ignDraft); }}>
+                  <span>In-game name (optional override)</span>
+                  <div className="ign-row">
+                    <input
+                      value={ignDraft}
+                      maxLength={40}
+                      onChange={(e) => { setIgnDraft(e.target.value); setIgnStatus(null); }}
+                      placeholder={auth.user.discordName}
+                    />
+                    <button className="secondary" type="submit" disabled={ignBusy || ignDraft.trim() === (auth.user.ign ?? '')}>Save</button>
+                  </div>
+                  {auth.user.ign && (
+                    <button type="button" className="link muted small" disabled={ignBusy} onClick={() => saveIgn(null)}>
+                      Reset to Discord name ({auth.user.discordName})
+                    </button>
+                  )}
+                  {ignStatus && <span className={ignStatus.ok ? 'ok small' : 'err small'}>{ignStatus.text}</span>}
+                </form>
+              </>
+            ) : (
+              <>
+                <label className="field"><span>Your in-game name</span>
+                  <input value={devUser} onChange={(e) => { setDevUser(e.target.value); store.set('rm.user', e.target.value.trim()); }} placeholder="Shown on your entries" />
+                </label>
+                <p className="muted small">Local dev mode (Discord OAuth is not configured).</p>
+              </>
+            )}
+            {canEdit && (
+              <>
+                <div className="field"><span>Entry mode</span>
+                  <div className="seg">
+                    <button className={mode === 'form' ? 'on' : ''} onClick={() => { setMode('form'); store.set('rm.mode', 'form'); }}>Form</button>
+                    <button className={mode === 'line' ? 'on' : ''} onClick={() => { setMode('line'); store.set('rm.mode', 'line'); }}>Line (power user)</button>
+                  </div>
+                </div>
+                <p className="muted small">
+                  {mode === 'form' ? 'Pick zones from a list, then enter the time and size.' : 'One line: zone words, time left, optional size (7 if left out). Example: qii nus 4:12. Start with "zone >" to set where you are.'}
+                </p>
+              </>
+            )}
+            {canSetHome && (
+              <ZonePicker label="Our home (shared with the whole map)" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="e.g. your hideout zone" />
+            )}
           </div>
         )}
       </aside>
       <main className="mapwrap">
-        <MapView focus={focus} home={home} conns={live} route={tab === 'route' ? route : null} current={from} now={now} onPick={openZone} />
+        <MapView focus={focus} home={home} conns={live} route={activeTab === 'route' ? route : null} current={from} now={now} onPick={openZone} />
         <div className="map-buttons">
           {homeZone && <button onClick={() => center(homeZone.id)} title={`Center on ${homeZone.name}`}>⌂ Home</button>}
           {from && from.id !== home && <button onClick={() => center(from.id)} title={`Center on ${from.name}`}>◎ Me</button>}

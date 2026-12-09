@@ -26,7 +26,7 @@ export function Stats() {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.user}>
+              <tr key={r.userId}>
                 <td>{r.user}</td><td>{r.added}</td><td>{r.corrected}</td><td>{r.usedInRoutes}</td>
                 <td className={r.accuracy < 0.9 ? 'warn' : ''}>{Math.round(r.accuracy * 100)}%</td>
               </tr>

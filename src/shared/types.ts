@@ -13,8 +13,26 @@ export interface Connection {
 
 export type EventKind = 'add' | 'correct' | 'delete' | 'flag';
 export type DeleteReason = 'collapsed' | 'wrong' | 'mine';
+export type AccessLevel = 'none' | 'view' | 'edit' | 'admin';
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  discordName: string;
+  ign: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+  access: AccessLevel;
+  canSetHome: boolean;
+}
+
+export interface AuthStatus {
+  authMode: 'discord' | 'dev';
+  user: AuthUser | null;
+}
 
 export interface MemberStats {
+  userId: string;
   user: string;
   added: number;
   corrected: number;

@@ -1,6 +1,26 @@
 import Database from 'better-sqlite3';
-import type { Connection, DeleteReason, EventKind, MemberStats, NewConnection } from '../shared/types';
+import crypto from 'node:crypto';
+import type { AccessLevel, Connection, DeleteReason, EventKind, MemberStats, NewConnection } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
+
+export interface UserRecord {
+  id: string;
+  username: string;
+  discordName: string;
+  ign: string | null;
+  displayName: string;
+  avatar: string | null;
+  guilds: string[];
+  roles: string[];
+  guildOwner: boolean;
+  updatedAt: number;
+}
+
+export interface AccessRule {
+  subjectType: 'guild' | 'role' | 'user';
+  subjectId: string;
+  level: Exclude<AccessLevel, 'none'>;
+}
 
 export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   const db = new Database(file);
@@ -45,6 +65,24 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       at integer not null
     );
     create index if not exists events_map_at on events(map_id, at);
+    create table if not exists users (
+      id text primary key,
+      username text not null,
+      discord_name text not null,
+      ign text,
+      avatar text,
+      guilds_json text not null default '[]',
+      roles_json text not null default '[]',
+      guild_owner integer not null default 0,
+      updated_at integer not null
+    );
+    create table if not exists sessions (
+      token text primary key,
+      user_id text not null references users(id) on delete cascade,
+      expires_at integer not null,
+      created_at integer not null
+    );
+    create index if not exists sessions_expires on sessions(expires_at);
   `);
   // added after the first version: guild home (a Roads hideout zone, usually)
   if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'home_zone')) {
@@ -54,8 +92,26 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
   const row = (r: any): Connection => ({
     id: r.id, from: r.from_zone, to: r.to_zone, size: r.size as PortalSize,
-    expiresAt: r.expires_at, createdBy: r.created_by, createdAt: r.created_at, updatedAt: r.updated_at,
+    expiresAt: r.expires_at, createdBy: r.created_by_name ?? r.created_by, createdAt: r.created_at, updatedAt: r.updated_at,
   });
+  const userRow = (r: any): UserRecord => {
+    const ign = (r.ign as string | null) ?? null;
+    const discordName = r.discord_name as string;
+    return {
+      id: r.id,
+      username: r.username,
+      discordName,
+      ign,
+      displayName: (ign && ign.trim()) || discordName || r.username,
+      avatar: (r.avatar as string | null) ?? null,
+      guilds: JSON.parse(r.guilds_json || '[]'),
+      roles: JSON.parse(r.roles_json || '[]'),
+      guildOwner: Boolean(r.guild_owner),
+      updatedAt: r.updated_at,
+    };
+  };
+  const selectConn = `select c.*, coalesce(nullif(u.ign,''), u.discord_name, c.created_by) created_by_name
+                      from connections c left join users u on u.id = c.created_by`;
   const logEvent = db.prepare(
     `insert into events (map_id,user,kind,connection_id,credited_to,reason,at) values (?,?,?,?,?,?,?)`,
   );
@@ -63,6 +119,63 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     logEvent.run(mapId, user, kind, connId, credited, reason, Date.now());
 
   return {
+    upsertUser(u: {
+      id: string;
+      username: string;
+      discordName: string;
+      avatar: string | null;
+      guilds: string[];
+      roles: string[];
+      guildOwner: boolean;
+    }): UserRecord {
+      const now = Date.now();
+      db.prepare(
+        `insert into users (id,username,discord_name,avatar,guilds_json,roles_json,guild_owner,updated_at)
+         values (?,?,?,?,?,?,?,?)
+         on conflict(id) do update set
+           username=excluded.username,
+           discord_name=excluded.discord_name,
+           avatar=excluded.avatar,
+           guilds_json=excluded.guilds_json,
+           roles_json=excluded.roles_json,
+           guild_owner=excluded.guild_owner,
+           updated_at=excluded.updated_at`,
+      ).run(u.id, u.username, u.discordName, u.avatar, JSON.stringify(u.guilds), JSON.stringify(u.roles), u.guildOwner ? 1 : 0, now);
+      return userRow(db.prepare(`select * from users where id=?`).get(u.id));
+    },
+    getUser(id: string): UserRecord | null {
+      const r = db.prepare(`select * from users where id=?`).get(id);
+      return r ? userRow(r) : null;
+    },
+    setUserIgn(id: string, ign: string | null): UserRecord | null {
+      const cleaned = ign?.trim().slice(0, 40) || null;
+      db.prepare(`update users set ign=?, updated_at=? where id=?`).run(cleaned, Date.now(), id);
+      return this.getUser(id);
+    },
+    createSession(userId: string, ttlMs = 30 * 86_400_000): string {
+      const now = Date.now();
+      db.prepare(`delete from sessions where expires_at<=?`).run(now);
+      const token = crypto.randomBytes(32).toString('hex');
+      db.prepare(`insert into sessions (token,user_id,expires_at,created_at) values (?,?,?,?)`).run(token, userId, now + ttlMs, now);
+      return token;
+    },
+    getSessionUser(token: string, now = Date.now()): UserRecord | null {
+      const r = db
+        .prepare(`select u.* from sessions s join users u on u.id=s.user_id where s.token=? and s.expires_at>?`)
+        .get(token, now);
+      return r ? userRow(r) : null;
+    },
+    deleteSession(token: string) {
+      db.prepare(`delete from sessions where token=?`).run(token);
+    },
+    getAccessRules(mapId: string): AccessRule[] {
+      return (db.prepare(`select subject_type, subject_id, level from map_access where map_id=?`).all(mapId) as any[]).map((r) => ({
+        subjectType: r.subject_type,
+        subjectId: r.subject_id,
+        level: r.level,
+      }));
+    },
+
     getMap(mapId: string) {
       const m = db.prepare(`select id, name, home_zone from maps where id=?`).get(mapId) as any;
       return m ? { id: m.id as string, name: m.name as string, home: (m.home_zone as string | null) ?? null } : null;
@@ -73,7 +186,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
     live(mapId: string, now = Date.now()): Connection[] {
       return db
-        .prepare(`select * from connections where map_id=? and deleted_at is null and expires_at>? order by id`)
+        .prepare(`${selectConn} where c.map_id=? and c.deleted_at is null and c.expires_at>? order by c.id`)
         .all(mapId, now)
         .map(row);
     },
@@ -87,8 +200,8 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       const expiresAt = now + (c.minutesLeft - (c.seenMinutesAgo ?? 0)) * 60_000;
       const existing = db
         .prepare(
-          `select * from connections where map_id=? and deleted_at is null and expires_at>?
-           and ((from_zone=? and to_zone=?) or (from_zone=? and to_zone=?))`,
+          `${selectConn} where c.map_id=? and c.deleted_at is null and c.expires_at>?
+           and ((c.from_zone=? and c.to_zone=?) or (c.from_zone=? and c.to_zone=?))`,
         )
         .get(mapId, now, c.from, c.to, c.to, c.from) as any;
       return db.transaction(() => {
@@ -97,7 +210,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
             .prepare(`insert into connections (map_id,from_zone,to_zone,size,expires_at,created_by,created_at,updated_at) values (?,?,?,?,?,?,?,?)`)
             .run(mapId, c.from, c.to, c.size, expiresAt, user, now, now);
           log(mapId, user, 'add', Number(info.lastInsertRowid));
-          return { conn: row(db.prepare(`select * from connections where id=?`).get(info.lastInsertRowid)), result: 'added' as const };
+          return { conn: row(db.prepare(`${selectConn} where c.id=?`).get(info.lastInsertRowid)), result: 'added' as const };
         }
         const drift = Math.abs(existing.expires_at - expiresAt);
         const sizeChanged = existing.size !== c.size;
@@ -106,7 +219,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         }
         db.prepare(`update connections set expires_at=?, size=?, updated_at=? where id=?`).run(expiresAt, c.size, now, existing.id);
         log(mapId, user, 'correct', existing.id, existing.created_by);
-        return { conn: row(db.prepare(`select * from connections where id=?`).get(existing.id)), result: 'corrected' as const };
+        return { conn: row(db.prepare(`${selectConn} where c.id=?`).get(existing.id)), result: 'corrected' as const };
       })();
     },
 
@@ -130,20 +243,22 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     stats(mapId: string, sinceMs: number): MemberStats[] {
       const rows = db
         .prepare(
-          `select u.user,
+          `select u.user user_id,
+             coalesce(nullif(usr.ign,''), usr.discord_name, u.user) user,
              sum(case when e.kind='add' and e.user=u.user then 1 else 0 end) added,
              sum(case when e.kind='correct' and e.user=u.user then 1 else 0 end) corrected,
              sum(case when e.kind='route' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) used,
              sum(case when e.kind='flag' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) flagged
            from (select distinct user from events where map_id=@m and at>=@s
                  union select distinct credited_to from events where map_id=@m and at>=@s and credited_to is not null) u
+           left join users usr on usr.id = u.user
            join events e on e.map_id=@m and e.at>=@s
            group by u.user`,
         )
         .all({ m: mapId, s: sinceMs }) as any[];
       return rows
         .map((r) => ({
-          user: r.user, added: r.added, corrected: r.corrected,
+          userId: r.user_id, user: r.user, added: r.added, corrected: r.corrected,
           usedInRoutes: r.used, flaggedWrong: r.flagged,
           accuracy: r.added ? Math.max(0, 1 - r.flagged / r.added) : 1,
         }))

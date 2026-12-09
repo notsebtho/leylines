@@ -105,13 +105,15 @@ interface Props {
   conns: Connection[];
   now: number;
   isHome: boolean;
+  canEdit: boolean;
+  canSetHome: boolean;
   onFrom: () => void;
   onRouteTo: () => void;
   onSetHome: () => void;
   onPick: (z: Zone) => void;
 }
 
-export function ZonePanel({ zone, conns, now, isHome, onFrom, onRouteTo, onSetHome, onPick }: Props) {
+export function ZonePanel({ zone, conns, now, isHome, canEdit, canSetHome, onFrom, onRouteTo, onSetHome, onPick }: Props) {
   const [d, setD] = useState<Details | null>(null);
   const [view, setView] = useState<'picture' | 'layout'>(IMAGE_BASE ? 'picture' : 'layout');
   const [noPic, setNoPic] = useState(false);
@@ -132,8 +134,8 @@ export function ZonePanel({ zone, conns, now, isHome, onFrom, onRouteTo, onSetHo
         <p className="muted cap">{label}</p>
       </div>
       <div className="row">
-        <button className="primary" onClick={onFrom}>I'm here: map from it</button>
-        <button className="secondary" onClick={onRouteTo}>Route here</button>
+        {canEdit && <button className="primary" onClick={onFrom}>I'm here: map from it</button>}
+        <button className={canEdit ? 'secondary' : 'primary'} onClick={onRouteTo}>Route here</button>
       </div>
 
       {zone.kind === 'road' && IMAGE_BASE && !noPic && (
@@ -176,7 +178,7 @@ export function ZonePanel({ zone, conns, now, isHome, onFrom, onRouteTo, onSetHo
           </ul>
         )}
       </section>
-      {!isHome && <button className="ghost wide" onClick={onSetHome}>Make this our home</button>}
+      {canSetHome && !isHome && <button className="ghost wide" onClick={onSetHome}>Make this our home</button>}
     </div>
   );
 }
