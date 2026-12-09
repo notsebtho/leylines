@@ -28,9 +28,8 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
 - **Zone panel**: tap any zone. Roads zones show a layout drawn from the game's own zone files (portal
   spots, hideout plots, camps, bosses, dungeons, resource spots), plus resources and mobs by tier.
 - **Zone pictures**: Roads zone maps are bundled in `public/zones/<zone id>.webp` and shown in the zone
-  panel with a Picture / Layout switch, falling back to the drawn layout if an image is missing. Set
-  `VITE_ZONE_IMAGE_BASE` (e.g. in `.env.local`) to serve them from a different base URL, or set it empty to
-  use the drawn layout only.
+  panel with overlaid chest, portal, hideout, and resource icons plus a compact icon legend. Set
+  `VITE_ZONE_IMAGE_BASE` (e.g. in `.env.local`) to serve them from a different base URL.
 - **Personal home & portal lock**: each member can set their own home zone (used by the Home button and
   default route start) and bound Outlands portal city in Settings.
 - **Live updates** to every open map over server-sent events.

@@ -302,19 +302,16 @@ function ZoneKey({ d }: { d: Details }) {
 /** Where zone pictures come from, keyed by game zone id (e.g. TNL-183). Defaults to bundled copies in public/zones. */
 const IMAGE_BASE: string = (import.meta.env.VITE_ZONE_IMAGE_BASE ?? '/zones').replace(/\/$/, '');
 
-function ZonePicture({ id, d, onMissing }: { id: string; d: Details; onMissing: () => void }) {
+function ZonePicture({ id, d }: { id: string; d: Details }) {
   const [x0, y0, x1, y1] = d.bounds;
   const s = Math.max(x1 - x0, y1 - y0) / 26;
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    if (loaded) return;
-    const t = setTimeout(onMissing, 8000); // a blocked or slow image server shouldn't leave an empty box
-    return () => clearTimeout(t);
-  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [failed, setFailed] = useState(false);
   return (
     <>
-      <div className={`zone-pic ${loaded ? '' : 'loading'}`}>
-        <img src={`${IMAGE_BASE}/${id}.webp`} alt="Zone map" onLoad={() => setLoaded(true)} onError={onMissing} />
+      <div className="zone-pic">
+        {IMAGE_BASE && !failed && (
+          <img src={`${IMAGE_BASE}/${id}.webp`} alt="Zone map" onError={() => setFailed(true)} />
+        )}
         {/* same coordinates as the picture: the zone's minimap bounds */}
         <svg viewBox={`${x0} ${y0} ${x1 - x0} ${y1 - y0}`} preserveAspectRatio="none">
           {d.slots.map((sl, i) => (
@@ -325,26 +322,6 @@ function ZonePicture({ id, d, onMissing }: { id: string; d: Details; onMissing: 
           ))}
         </svg>
       </div>
-      <ZoneKey d={d} />
-    </>
-  );
-}
-
-function ZoneLayout({ d }: { d: Details }) {
-  const [x0, y0, x1, y1] = d.bounds;
-  const size = Math.max(x1 - x0, y1 - y0);
-  const s = size / 26;
-  return (
-    <>
-      <svg className="zone-layout" viewBox={`${x0 - s} ${y0 - s} ${size + 2 * s} ${size + 2 * s}`} role="img" aria-label="Zone layout">
-        <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={s} fill="#1f232c" />
-        {d.slots.map((sl, i) => (
-          <g key={i} transform={`translate(${sl.x},${sl.y})`}>
-            <title>{LABEL[sl.k]}{sl.res ? `: ${sl.res.join(', ')}` : ''}</title>
-            <Marker k={sl.k} res={sl.res} s={s} />
-          </g>
-        ))}
-      </svg>
       <ZoneKey d={d} />
     </>
   );
@@ -364,11 +341,8 @@ interface Props {
 
 export function ZonePanel({ zone, conns, now, isHome, canEdit, onFrom, onRouteTo, onSetHome, onPick }: Props) {
   const [d, setD] = useState<Details | null>(null);
-  const [view, setView] = useState<'picture' | 'layout'>(IMAGE_BASE ? 'picture' : 'layout');
-  const [noPic, setNoPic] = useState(false);
   useEffect(() => {
     setD(null);
-    setNoPic(false);
     if (zone.kind === 'road') loadDetails().then((all) => setD(all[zone.id] ?? null));
   }, [zone]);
   const links = conns.filter((c) => c.from === zone.id || c.to === zone.id);
@@ -387,17 +361,9 @@ export function ZonePanel({ zone, conns, now, isHome, canEdit, onFrom, onRouteTo
         <button className={canEdit ? 'secondary' : 'primary'} onClick={onRouteTo}>Route here</button>
       </div>
 
-      {zone.kind === 'road' && IMAGE_BASE && !noPic && (
-        <div className="seg small-seg">
-          <button className={view === 'picture' ? 'on' : ''} onClick={() => setView('picture')}>Picture</button>
-          <button className={view === 'layout' ? 'on' : ''} onClick={() => setView('layout')}>Layout</button>
-        </div>
-      )}
       {zone.kind === 'road' && (d ? (
         <>
-          {IMAGE_BASE && !noPic && view === 'picture'
-            ? <ZonePicture key={zone.id} id={zone.id} d={d} onMissing={() => setNoPic(true)} />
-            : <ZoneLayout d={d} />}
+          <ZonePicture key={zone.id} id={zone.id} d={d} />
           {d.resources.length > 0 && (
             <section><h3>Resources</h3>
               <ul className="kv">{d.resources.map((r) => <li key={r.name}><span>{r.name}</span><b>{r.tiers}</b></li>)}</ul>
@@ -409,7 +375,7 @@ export function ZonePanel({ zone, conns, now, isHome, canEdit, onFrom, onRouteTo
             </section>
           )}
         </>
-      ) : <p className="muted">Loading zone layout…</p>)}
+      ) : <p className="muted">Loading zone map…</p>)}
 
       <section>
         <h3>Open portals</h3>
