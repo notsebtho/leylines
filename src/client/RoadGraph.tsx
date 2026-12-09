@@ -13,7 +13,7 @@ import {
 } from './roadLayout';
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 import { formatExactRemaining, getEdgeVisual } from './edgeStyle';
-import { ROYAL_CITIES, RoyalCityGlyph } from './RoyalCityIcon';
+import { CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
 
 interface Props {
   conns: Connection[];
@@ -613,7 +613,7 @@ export function RoadGraph({
             const isCollapsed = collapsedHubs.has(id);
             const isPinned = layout.pinned.has(id);
             const isOnRoute = routeNodeIds.has(id);
-            const royal = ROYAL_CITIES.get(id);
+            const city = CITY_MARKERS.get(id);
 
             return (
               <g
@@ -662,7 +662,7 @@ export function RoadGraph({
                       <circle r={rMap * 0.28} fill="#14161a" />
                     )}
                   </>
-                ) : royal ? (
+                ) : city ? (
                   <>
                     {(isSelected || isHighlighted || isOnRoute) && (
                       <circle
@@ -673,7 +673,7 @@ export function RoadGraph({
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
-                    <RoyalCityGlyph city={royal} r={rMap * 1.45} opacity={meta.dimmed ? 0.5 : 1} />
+                    <CityGlyph city={city} r={rMap * 1.45} opacity={meta.dimmed ? 0.5 : 1} />
                   </>
                 ) : (
                   <>

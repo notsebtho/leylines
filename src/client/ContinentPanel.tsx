@@ -4,7 +4,7 @@ import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import { worldPos, type Pt } from './layout';
 import { COLOR_20, COLOR_7, COLOR_WARN, formatExactRemaining, WARN_MINUTES } from './edgeStyle';
-import { ROYAL_CITIES, RoyalCityGlyph } from './RoyalCityIcon';
+import { CITY_KIND_LABEL, CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
 
 interface Props {
   conns: Connection[];
@@ -39,8 +39,8 @@ const MUTED_WORLD: Record<string, string> = {
 };
 
 const WORLD_LIST = [...worldPos.entries()].map(([id, pt]) => ({ zone: zoneById.get(id)!, pt }));
-const ROYAL_LIST = WORLD_LIST.filter(({ zone }) => ROYAL_CITIES.has(zone.id));
-const NON_ROYAL_WORLD_LIST = WORLD_LIST.filter(({ zone }) => !ROYAL_CITIES.has(zone.id));
+const SPECIAL_CITY_LIST = WORLD_LIST.filter(({ zone }) => CITY_MARKERS.has(zone.id));
+const PLAIN_WORLD_LIST = WORLD_LIST.filter(({ zone }) => !CITY_MARKERS.has(zone.id));
 
 // Default world bounds
 const DEFAULT_VIEW = (() => {
@@ -205,7 +205,7 @@ export function ContinentPanel({
   };
 
   const hoveredExit = hoveredNodeId ? exits.get(hoveredNodeId) ?? null : null;
-  const hoveredRoyal = hoveredNodeId && !hoveredExit && ROYAL_CITIES.has(hoveredNodeId) ? zoneById.get(hoveredNodeId) ?? null : null;
+  const hoveredCity = hoveredNodeId && !hoveredExit && CITY_MARKERS.has(hoveredNodeId) ? zoneById.get(hoveredNodeId) ?? null : null;
 
   return (
     <div
@@ -259,7 +259,7 @@ export function ContinentPanel({
 
         {/* Dimmed continent zone dots (~40% opacity, desaturated zone colors) */}
         <g className="continent-dots">
-          {NON_ROYAL_WORLD_LIST.map(({ zone, pt }) => (
+          {PLAIN_WORLD_LIST.map(({ zone, pt }) => (
             <circle
               key={zone.id}
               cx={pt.x}
@@ -323,46 +323,9 @@ export function ContinentPanel({
           </g>
         )}
 
-        {/* Six Royal Cities with faction-coloured crown icons */}
-        <g className="continent-royals">
-          {ROYAL_LIST.map(({ zone, pt }) => {
-            const royal = ROYAL_CITIES.get(zone.id)!;
-            const isHi = hoveredNodeId === zone.id || highlightedExits.has(zone.id);
-            const isSel = selected?.id === zone.id || selectedExits.has(zone.id);
-            const isOnRoute = routeWorld.nodeIds.has(zone.id);
-            const r = (isHi || isSel || isOnRoute ? 9.5 : 7.5) / ppu;
-            return (
-              <g
-                key={zone.id}
-                data-royal-id={zone.id}
-                className={`croyal ${isHi ? 'hi' : ''} ${isSel ? 'sel' : ''}`}
-                transform={`translate(${pt.x},${pt.y})`}
-                onPointerEnter={() => onHoverNode(zone.id)}
-                onPointerLeave={() => onHoverNode(null)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!drag.current?.moved) onSelectZone(zone);
-                }}
-              >
-                <circle className="hit" r={12 / ppu} />
-                {(isHi || isSel || isOnRoute) && (
-                  <circle
-                    r={r * 1.55}
-                    fill="none"
-                    stroke={isHi ? '#ffffff' : '#f5d478'}
-                    strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                )}
-                <RoyalCityGlyph city={royal} r={r} opacity={0.96} />
-              </g>
-            );
-          })}
-        </g>
-
         {/* Active exits ONLY (bright markers at real world positions; zero road lines) */}
         <g className="continent-exits">
-          {[...exits.values()].filter((ex) => !ROYAL_CITIES.has(ex.zone.id)).map((ex) => {
+          {[...exits.values()].filter((ex) => !CITY_MARKERS.has(ex.zone.id)).map((ex) => {
             const isHi = highlightedExits.has(ex.zone.id);
             const isSel = selectedExits.has(ex.zone.id);
             const isOnRoute = routeWorld.nodeIds.has(ex.zone.id);
@@ -403,10 +366,49 @@ export function ContinentPanel({
             );
           })}
         </g>
+
+        {/* Royal Cities (6), Outlands Portal Cities (5), and Outlands Rests (3) — always marked on top */}
+        <g className="continent-cities">
+          {SPECIAL_CITY_LIST.map(({ zone, pt }) => {
+            const city = CITY_MARKERS.get(zone.id)!;
+            const isHi = hoveredNodeId === zone.id || highlightedExits.has(zone.id);
+            const isSel = selected?.id === zone.id || selectedExits.has(zone.id);
+            const isOnRoute = routeWorld.nodeIds.has(zone.id);
+            const baseR = city.kind === 'royal' ? 7.6 : 6.8;
+            const r = (isHi || isSel || isOnRoute ? baseR + 2.0 : baseR) / ppu;
+            return (
+              <g
+                key={zone.id}
+                data-city-id={zone.id}
+                data-city-kind={city.kind}
+                className={`croyal ${city.kind} ${isHi ? 'hi' : ''} ${isSel ? 'sel' : ''}`}
+                transform={`translate(${pt.x},${pt.y})`}
+                onPointerEnter={() => onHoverNode(zone.id)}
+                onPointerLeave={() => onHoverNode(null)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!drag.current?.moved) onSelectZone(zone);
+                }}
+              >
+                <circle className="hit" r={12 / ppu} />
+                {(isHi || isSel || isOnRoute) && (
+                  <circle
+                    r={r * 1.55}
+                    fill="none"
+                    stroke={isHi ? '#ffffff' : '#f5d478'}
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                <CityGlyph city={city} r={r} opacity={0.98} />
+              </g>
+            );
+          })}
+        </g>
       </svg>
 
-      {/* Hover tooltip for Continent exits and Royal Cities */}
-      {(hoveredExit || hoveredRoyal) && tipPos && (
+      {/* Hover tooltip for Continent exits and Cities */}
+      {(hoveredExit || hoveredCity) && tipPos && (
         <div
           className="map-tooltip"
           style={{
@@ -418,7 +420,11 @@ export function ContinentPanel({
             <>
               <div className="tip-head">
                 <strong>{hoveredExit.zone.name}</strong>
-                <span className="tip-code cap">{ROYAL_CITIES.has(hoveredExit.zone.id) ? 'Royal City' : hoveredExit.zone.color}</span>
+                <span className="tip-code cap">
+                  {CITY_MARKERS.has(hoveredExit.zone.id)
+                    ? CITY_KIND_LABEL[CITY_MARKERS.get(hoveredExit.zone.id)!.kind]
+                    : hoveredExit.zone.color}
+                </span>
               </div>
               <ul className="tip-list">
                 {hoveredExit.conns.map((c) => {
@@ -434,11 +440,11 @@ export function ContinentPanel({
                 })}
               </ul>
             </>
-          ) : hoveredRoyal && (
+          ) : hoveredCity && (
             <>
               <div className="tip-head">
-                <strong>{hoveredRoyal.name}</strong>
-                <span className="tip-code">Royal City</span>
+                <strong>{hoveredCity.name}</strong>
+                <span className="tip-code">{CITY_KIND_LABEL[CITY_MARKERS.get(hoveredCity.id)!.kind]}</span>
               </div>
               <div className="muted small">Click to open zone or route here</div>
             </>
