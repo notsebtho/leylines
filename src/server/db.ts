@@ -184,10 +184,18 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       db.prepare(`update maps set home_zone=? where id=?`).run(zone, mapId);
     },
 
-    live(mapId: string, now = Date.now()): Connection[] {
+    legacySizeTwo(mapId?: string): { id: number; mapId: string; from: string; to: string; expiresAt: number }[] {
+      const sql = mapId
+        ? `select id, map_id, from_zone, to_zone, expires_at from connections where size=2 and deleted_at is null and map_id=? order by id`
+        : `select id, map_id, from_zone, to_zone, expires_at from connections where size=2 and deleted_at is null order by id`;
+      const rows = (mapId ? db.prepare(sql).all(mapId) : db.prepare(sql).all()) as any[];
+      return rows.map((r) => ({ id: r.id, mapId: r.map_id, from: r.from_zone, to: r.to_zone, expiresAt: r.expires_at }));
+    },
+
+    live(mapId: string, now = Date.now(), ghostMs = 5 * 60_000): Connection[] {
       return db
-        .prepare(`${selectConn} where c.map_id=? and c.deleted_at is null and c.expires_at>? order by c.id`)
-        .all(mapId, now)
+        .prepare(`${selectConn} where c.map_id=? and c.deleted_at is null and c.size in (7, 20) and c.expires_at>? order by c.id`)
+        .all(mapId, now - ghostMs)
         .map(row);
     },
 

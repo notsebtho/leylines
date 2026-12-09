@@ -1,0 +1,768 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { searchZones, zoneById, type Zone } from '../shared/zones';
+import type { Connection } from '../shared/types';
+import type { RouteStep } from '../shared/route';
+import type { Pt } from './layout';
+import {
+  buildRoadGraph,
+  computeHops,
+  emptyRoadLayout,
+  moveRoadNode,
+  updateRoadLayout,
+  type RoadLayoutState,
+} from './roadLayout';
+import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
+import { formatExactRemaining, getEdgeVisual } from './edgeStyle';
+
+interface Props {
+  conns: Connection[];
+  now: number;
+  home: string | null;
+  current: Zone | null;
+  selected: Zone | null;
+  route: RouteStep[] | null;
+  focus: { id: string; n: number } | null;
+  hoveredNodeId: string | null;
+  hoveredConnId: number | null;
+  onHoverNode: (id: string | null) => void;
+  onHoverConn: (id: number | null) => void;
+  onSelectZone: (z: Zone) => void;
+  onJumpToZone: (z: Zone) => void;
+  onCenterMe: () => void;
+  onCenterHome: () => void;
+}
+
+const COLLAPSE_ZOOM = 0.72;
+const LOCAL_HUB_HOPS = 3;
+const LOCAL_EXIT_HOPS = 2;
+
+const WORLD_FILL: Record<string, string> = {
+  blue: '#5b82b0',
+  yellow: '#b5a35a',
+  red: '#ad655b',
+  black: '#6b7280',
+  road: '#cbd5e1',
+};
+
+/**
+ * Panel A: Arbitrary-coordinate Road graph.
+ * - Hubs are full nodes; dead-end world exits fan cleanly on short straight spokes.
+ * - Layout is incremental then frozen; users can manually drag/pin any node.
+ * - Local 2–3 hop detail; zoomed-out hubs collapse exits into "Name +N".
+ * - Collision-free radial labels with dark text halo (zero label-label or label-edge overlaps).
+ */
+export function RoadGraph({
+  conns,
+  now,
+  home,
+  current,
+  selected,
+  route,
+  focus,
+  hoveredNodeId,
+  hoveredConnId,
+  onHoverNode,
+  onHoverConn,
+  onSelectZone,
+  onJumpToZone,
+  onCenterMe,
+  onCenterHome,
+}: Props) {
+  const extraHubs = useMemo(
+    () => (home && zoneById.get(home)?.kind === 'road' ? [home] : []),
+    [home],
+  );
+  const graph = useMemo(() => buildRoadGraph(conns, extraHubs), [conns, extraHubs]);
+
+  // Incremental, frozen layout state — existing nodes never move when connections are added
+  const [layout, setLayout] = useState<RoadLayoutState>(() => emptyRoadLayout());
+  useEffect(() => {
+    setLayout((prev) => updateRoadLayout(graph, prev, home ?? current?.id ?? null));
+  }, [graph, home, current?.id]);
+
+  const [expandedHubs, setExpandedHubs] = useState<Set<string>>(() => new Set());
+  const [view, setView] = useState({ x: -700, y: -500, w: 1400, h: 1000 });
+  const [px, setPx] = useState({ w: 900, h: 700 });
+  const [tipPos, setTipPos] = useState<{ x: number; y: number } | null>(null);
+  const [jumpQuery, setJumpQuery] = useState('');
+  const [jumpOpen, setJumpOpen] = useState(false);
+
+  const svgRef = useRef<SVGSVGElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const framedRef = useRef(false);
+  const panDrag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const nodeDrag = useRef<{ id: string; startClient: Pt; moved: boolean } | null>(null);
+  const pointers = useRef(new Map<number, Pt>());
+  const pinch = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setPx({ w: el.clientWidth || 1, h: el.clientHeight || 1 }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Frame a set of world points cleanly into the current viewport
+  const framePoints = (pts: Pt[], pad = 160, minSpanW = 520, minSpanH = 420) => {
+    if (!pts.length) return;
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const minX = Math.min(...xs) - pad;
+    const maxX = Math.max(...xs) + pad;
+    const minY = Math.min(...ys) - pad;
+    const maxY = Math.max(...ys) + pad;
+    const spanW = Math.max(minSpanW, maxX - minX);
+    const spanH = Math.max(minSpanH, maxY - minY);
+    const aspect = px.w / Math.max(1, px.h);
+    let w = spanW;
+    let h = spanH;
+    if (w / h < aspect) w = h * aspect;
+    else h = w / aspect;
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    setView({ x: cx - w / 2, y: cy - h / 2, w, h });
+  };
+
+  const fitAll = () => framePoints([...layout.pos.values()], 160);
+
+  // Focal node for 2–3 hop local detail
+  const focalId = useMemo(() => {
+    if (selected && layout.pos.has(selected.id)) return selected.id;
+    if (current && layout.pos.has(current.id)) return current.id;
+    if (home && layout.pos.has(home)) return home;
+    let bestHub: string | null = null;
+    let bestDeg = -1;
+    for (const h of graph.hubs) {
+      const deg = graph.adj.get(h)?.size ?? 0;
+      if (deg > bestDeg) { bestDeg = deg; bestHub = h; }
+    }
+    return bestHub;
+  }, [selected, current, home, layout.pos, graph]);
+
+  const hops = useMemo(() => computeHops(focalId, graph.adj), [focalId, graph.adj]);
+  const isSmallGraph = conns.length <= 25;
+
+  // Default framing once connections have loaded:
+  // - Small graphs (<= 25 conns): fit every node cleanly
+  // - Large graphs: frame the focal 3-hop hub neighborhood at collapsed overview zoom (~0.45–0.60)
+  //   so local "Name +N" hubs are readable immediately while outer branches remain visible as context
+  useEffect(() => {
+    if (framedRef.current || conns.length === 0 || layout.pos.size < 2 || px.w <= 1) return;
+    framedRef.current = true;
+    if (isSmallGraph) {
+      framePoints([...layout.pos.values()], 140, 420, 320);
+      return;
+    }
+    const localHubPts = graph.hubs
+      .filter((h) => (hops.get(h) ?? 99) <= LOCAL_HUB_HOPS && layout.pos.has(h))
+      .map((h) => layout.pos.get(h)!);
+    if (localHubPts.length >= 2) {
+      // Ensure default zoom starts below COLLAPSE_ZOOM (0.72) so zoomed-out "Name +N" collapse is active
+      const minW = px.w / 0.54;
+      const minH = px.h / 0.54;
+      framePoints(localHubPts, 280, minW, minH);
+    } else {
+      fitAll();
+    }
+  }, [conns.length, layout.pos.size, px.w]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Re-center when focus changes (Home, Me, Jump search, Continent click, Expiry list click)
+  useEffect(() => {
+    if (!focus) return;
+    const p = layout.pos.get(focus.id);
+    if (!p) return;
+    framedRef.current = true;
+    // If focusing a hub or one of its exits, ensure that hub is expanded
+    const parentHub = layout.exitParent.get(focus.id) ?? (graph.roles.get(focus.id) === 'hub' ? focus.id : null);
+    if (parentHub) setExpandedHubs((prev) => (prev.has(parentHub) ? prev : new Set(prev).add(parentHub)));
+    setView((v) => {
+      const targetW = Math.min(v.w, px.w / 0.95);
+      const targetH = (targetW / Math.max(1, px.w)) * px.h;
+      return { x: p.x - targetW / 2, y: p.y - targetH / 2, w: targetW, h: targetH };
+    });
+  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Screen transform helpers (matching preserveAspectRatio="xMidYMid meet")
+  const ppu = Math.min(px.w / Math.max(1, view.w), px.h / Math.max(1, view.h));
+  const zoomLevel = ppu;
+  const offX = (px.w - view.w * ppu) / 2;
+  const offY = (px.h - view.h * ppu) / 2;
+  const toScreen = (p: Pt): Pt => ({ x: offX + (p.x - view.x) * ppu, y: offY + (p.y - view.y) * ppu });
+  const clientToWorld = (cx: number, cy: number): Pt => {
+    const r = svgRef.current!.getBoundingClientRect();
+    const sx = cx - r.left;
+    const sy = cy - r.top;
+    return { x: view.x + (sx - offX) / ppu, y: view.y + (sy - offY) / ppu };
+  };
+  const zoomAt = (factor: number, cx: number, cy: number) => {
+    const wp = clientToWorld(cx, cy);
+    const w = Math.min(12000, Math.max(260, view.w * factor));
+    const h = (w / view.w) * view.h;
+    setView({
+      x: wp.x - ((wp.x - view.x) * w) / view.w,
+      y: wp.y - ((wp.y - view.y) * h) / view.h,
+      w,
+      h,
+    });
+  };
+
+  // Determine which hubs have their dead-end exits collapsed
+  const collapsedHubs = useMemo(() => {
+    const set = new Set<string>();
+    if (isSmallGraph || zoomLevel >= COLLAPSE_ZOOM) return set;
+    for (const [hub, exits] of graph.exitsByHub) {
+      if (exits.length === 0) continue;
+      if (expandedHubs.has(hub)) continue;
+      // Keep exits expanded if one of them is currently selected, hovered, or on the active route
+      const hasPinnedInterest = exits.some(
+        (e) => e === selected?.id || e === hoveredNodeId || e === current?.id,
+      );
+      if (!hasPinnedInterest) set.add(hub);
+    }
+    return set;
+  }, [isSmallGraph, zoomLevel, graph.exitsByHub, expandedHubs, selected?.id, hoveredNodeId, current?.id]);
+
+  // Highlighted nodes / connections from hover or active route
+  const routeNodeIds = useMemo(() => new Set(route?.map((s) => s.zone.id)), [route]);
+  const routeConnIds = useMemo(() => new Set(route?.flatMap((s) => (s.via ? [s.via.id] : []))), [route]);
+  const hoveredConn = useMemo(
+    () => (hoveredConnId != null ? conns.find((c) => c.id === hoveredConnId) ?? null : null),
+    [hoveredConnId, conns],
+  );
+  const highlightedNodes = useMemo(() => {
+    const s = new Set<string>();
+    if (hoveredNodeId) {
+      s.add(hoveredNodeId);
+      // If hovering a dead-end exit (e.g. from Continent panel), also highlight its parent hub
+      const p = layout.exitParent.get(hoveredNodeId);
+      if (p) s.add(p);
+    }
+    if (hoveredConn) {
+      s.add(hoveredConn.from);
+      s.add(hoveredConn.to);
+    }
+    return s;
+  }, [hoveredNodeId, hoveredConn, layout.exitParent]);
+
+  // Visible connections & nodes (respecting collapsed hub exits)
+  const visibleConns = useMemo(
+    () =>
+      conns.filter((c) => {
+        if (!layout.pos.has(c.from) || !layout.pos.has(c.to)) return false;
+        const pa = layout.exitParent.get(c.from);
+        const pb = layout.exitParent.get(c.to);
+        if (pa && collapsedHubs.has(pa)) return false;
+        if (pb && collapsedHubs.has(pb)) return false;
+        return true;
+      }),
+    [conns, layout.pos, layout.exitParent, collapsedHubs],
+  );
+
+  const visibleNodeIds = useMemo(() => {
+    const out: string[] = [];
+    for (const h of graph.hubs) if (layout.pos.has(h)) out.push(h);
+    for (const b of graph.bridges) if (layout.pos.has(b)) out.push(b);
+    for (const [hub, exits] of graph.exitsByHub) {
+      if (collapsedHubs.has(hub)) continue;
+      for (const ex of exits) if (layout.pos.has(ex)) out.push(ex);
+    }
+    return out;
+  }, [graph, layout.pos, collapsedHubs]);
+
+  // Compute node prominence & screen-space radius
+  const nodeMeta = useMemo(() => {
+    const map = new Map<string, { role: 'hub' | 'exit' | 'bridge'; hop: number; local: boolean; radiusPx: number; dimmed: boolean }>();
+    for (const id of visibleNodeIds) {
+      const role = graph.roles.get(id) ?? 'hub';
+      const hop = hops.get(id) ?? 99;
+      const isHighlight =
+        id === selected?.id ||
+        id === current?.id ||
+        id === home ||
+        highlightedNodes.has(id) ||
+        routeNodeIds.has(id);
+      const maxHops = role === 'hub' ? LOCAL_HUB_HOPS : LOCAL_EXIT_HOPS;
+      const local = isSmallGraph || hop <= maxHops || isHighlight;
+      let radiusPx: number;
+      if (role === 'hub') {
+        radiusPx = id === selected?.id ? 10 : local ? 8 : 5;
+      } else {
+        radiusPx = id === selected?.id ? 6.5 : local ? 4.8 : 3.2;
+      }
+      map.set(id, { role, hop, local, radiusPx, dimmed: !local });
+    }
+    return map;
+  }, [visibleNodeIds, graph.roles, hops, selected?.id, current?.id, home, highlightedNodes, routeNodeIds, isSmallGraph]);
+
+  // Screen-space collision-free radial label placement (Guarantees Criteria #1 & #2)
+  const placedLabels = useMemo(() => {
+    const segments: ScreenSegment[] = [];
+    const incidentByNode = new Map<string, number[]>();
+    const addInc = (id: string, ang: number) => {
+      (incidentByNode.get(id) ?? incidentByNode.set(id, []).get(id)!).push(ang);
+    };
+
+    for (const c of visibleConns) {
+      const pa = toScreen(layout.pos.get(c.from)!);
+      const pb = toScreen(layout.pos.get(c.to)!);
+      const isHubEdge = graph.roles.get(c.from) === 'hub' && graph.roles.get(c.to) === 'hub';
+      segments.push({ x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y, pad: isHubEdge ? 3.5 : 2.5 });
+      addInc(c.from, Math.atan2(pb.y - pa.y, pb.x - pa.x));
+      addInc(c.to, Math.atan2(pa.y - pb.y, pa.x - pb.x));
+    }
+
+    const screenNodes: ScreenNode[] = visibleNodeIds.map((id) => {
+      const sp = toScreen(layout.pos.get(id)!);
+      return { id, sx: sp.x, sy: sp.y, r: nodeMeta.get(id)?.radiusPx ?? 6 };
+    });
+
+    const mkCandidate = (id: string): LabelCandidate | null => {
+      const z = zoneById.get(id);
+      const p = layout.pos.get(id);
+      const meta = nodeMeta.get(id);
+      if (!z || !p || !meta) return null;
+      const sp = toScreen(p);
+      const exits = graph.exitsByHub.get(id) ?? [];
+      const isCollapsed = collapsedHubs.has(id) && exits.length > 0;
+      const text = isCollapsed ? `${z.name} +${exits.length}` : z.name;
+      const parentId = layout.exitParent.get(id);
+      let preferredAngle: number | undefined;
+      if (parentId && layout.pos.has(parentId)) {
+        const hp = toScreen(layout.pos.get(parentId)!);
+        preferredAngle = Math.atan2(sp.y - hp.y, sp.x - hp.x);
+      }
+      return {
+        id,
+        text,
+        sx: sp.x,
+        sy: sp.y,
+        nodeRadiusPx: meta.radiusPx,
+        fontSizePx: meta.role === 'hub' ? (id === selected?.id ? 13 : 12) : 11,
+        incidentAngles: incidentByNode.get(id) ?? [],
+        preferredAngle,
+      };
+    };
+
+    // Strict priority order: selected > hubs > hovered > rest (exits)
+    const seen = new Set<string>();
+    const ordered: LabelCandidate[] = [];
+    const push = (id: string | null | undefined) => {
+      if (!id || seen.has(id)) return;
+      const c = mkCandidate(id);
+      if (c) { seen.add(id); ordered.push(c); }
+    };
+
+    // 1. Selected
+    push(selected?.id);
+
+    // 2. Local hubs (sorted by hop distance, then degree)
+    const localHubs = graph.hubs
+      .filter((h) => nodeMeta.get(h)?.local)
+      .sort((a, b) => {
+        const ha = hops.get(a) ?? 99;
+        const hb = hops.get(b) ?? 99;
+        if (ha !== hb) return ha - hb;
+        return (graph.adj.get(b)?.size ?? 0) - (graph.adj.get(a)?.size ?? 0);
+      });
+    for (const h of localHubs) push(h);
+
+    // 3. Hovered (even if outside local radius)
+    push(hoveredNodeId);
+
+    // 4. Rest (local visible exits & bridges, closest first)
+    const localExits = visibleNodeIds
+      .filter((id) => !seen.has(id) && nodeMeta.get(id)?.local)
+      .sort((a, b) => (hops.get(a) ?? 99) - (hops.get(b) ?? 99));
+    for (const ex of localExits) push(ex);
+
+    return placeLabels(ordered, segments, screenNodes, px);
+  }, [visibleConns, visibleNodeIds, layout.pos, layout.exitParent, graph, nodeMeta, collapsedHubs, selected?.id, hoveredNodeId, hops, px, view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Quick jump search options (mapped zones first, then all zones)
+  const jumpOptions = useMemo(() => {
+    if (!jumpOpen || !jumpQuery.trim()) return [];
+    const matches = searchZones(jumpQuery, { limit: 10 });
+    return matches.sort((a, b) => (layout.pos.has(b.id) ? 1 : 0) - (layout.pos.has(a.id) ? 1 : 0)).slice(0, 6);
+  }, [jumpOpen, jumpQuery, layout.pos]);
+
+  // Tooltip data for hovered node or edge
+  const tooltip = useMemo(() => {
+    if (hoveredNodeId) {
+      const z = zoneById.get(hoveredNodeId);
+      if (!z) return null;
+      const nodeConns = conns
+        .filter((c) => c.from === hoveredNodeId || c.to === hoveredNodeId)
+        .sort((a, b) => a.expiresAt - b.expiresAt);
+      return { kind: 'node' as const, zone: z, conns: nodeConns };
+    }
+    if (hoveredConn) {
+      return {
+        kind: 'edge' as const,
+        conn: hoveredConn,
+        from: zoneById.get(hoveredConn.from),
+        to: zoneById.get(hoveredConn.to),
+      };
+    }
+    return null;
+  }, [hoveredNodeId, hoveredConn, conns]);
+
+  const updatePointerTip = (e: React.PointerEvent | React.MouseEvent) => {
+    const r = wrapRef.current?.getBoundingClientRect();
+    if (!r) return;
+    setTipPos({ x: e.clientX - r.left, y: e.clientY - r.top });
+  };
+
+  const handleNodeClick = (id: string) => {
+    const z = zoneById.get(id);
+    if (!z) return;
+    if (collapsedHubs.has(id)) {
+      setExpandedHubs((prev) => new Set(prev).add(id));
+    }
+    onSelectZone(z);
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className="panel-a"
+      onPointerMove={updatePointerTip}
+      onPointerLeave={() => { setTipPos(null); onHoverNode(null); onHoverConn(null); }}
+    >
+      <svg
+        ref={svgRef}
+        className="map road-map"
+        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        preserveAspectRatio="xMidYMid meet"
+        onWheel={(e) => {
+          e.preventDefault();
+          zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
+        }}
+        onPointerDown={(e) => {
+          if (nodeDrag.current) return;
+          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          panDrag.current = { x: e.clientX, y: e.clientY, moved: false };
+        }}
+        onPointerMove={(e) => {
+          if (nodeDrag.current) {
+            const d = nodeDrag.current;
+            if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) > 4) d.moved = true;
+            if (!d.moved) return;
+            const wp = clientToWorld(e.clientX, e.clientY);
+            setLayout((prev) => moveRoadNode(prev, graph, d.id, wp));
+            return;
+          }
+          const p = pointers.current;
+          if (!p.has(e.pointerId)) return;
+          p.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (p.size === 2) {
+            const [a, b] = [...p.values()];
+            const d = Math.hypot(a.x - b.x, a.y - b.y);
+            if (pinch.current) zoomAt(pinch.current / d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+            pinch.current = d;
+            return;
+          }
+          const d = panDrag.current;
+          if (!d) return;
+          const dx = e.clientX - d.x;
+          const dy = e.clientY - d.y;
+          if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+          if (!d.moved) return;
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          setView((v) => ({ ...v, x: v.x - dx / ppu, y: v.y - dy / ppu }));
+          d.x = e.clientX;
+          d.y = e.clientY;
+        }}
+        onPointerUp={(e) => {
+          if (nodeDrag.current) {
+            const d = nodeDrag.current;
+            nodeDrag.current = null;
+            if (!d.moved) handleNodeClick(d.id);
+            return;
+          }
+          pointers.current.delete(e.pointerId);
+          if (pointers.current.size < 2) pinch.current = null;
+          panDrag.current = null;
+        }}
+      >
+        {/* Route highlight under edges */}
+        {route && route.length > 1 && (
+          <polyline
+            className="route"
+            points={route.map((s) => layout.pos.get(s.zone.id)).filter(Boolean).map((p) => `${p!.x},${p!.y}`).join(' ')}
+          />
+        )}
+
+        {/* Edges (NO timer text on edges; size = blue/yellow, time = opacity/thickness/amber warning) */}
+        <g className="road-edges">
+          {visibleConns.map((c) => {
+            const a = layout.pos.get(c.from)!;
+            const b = layout.pos.get(c.to)!;
+            const isHubEdge = graph.roles.get(c.from) === 'hub' && graph.roles.get(c.to) === 'hub';
+            const metaA = nodeMeta.get(c.from);
+            const metaB = nodeMeta.get(c.to);
+            const isHighlighted =
+              c.id === hoveredConnId ||
+              routeConnIds.has(c.id) ||
+              (hoveredNodeId !== null && (c.from === hoveredNodeId || c.to === hoveredNodeId));
+            const dimmed = !isHighlighted && Boolean(metaA?.dimmed && metaB?.dimmed);
+            const vis = getEdgeVisual(c, now, { isHubEdge, dimmed, highlighted: isHighlighted });
+            return (
+              <g
+                key={c.id}
+                className="road-edge"
+                onPointerEnter={() => { onHoverNode(null); onHoverConn(c.id); }}
+                onPointerLeave={() => onHoverConn(null)}
+              >
+                {/* Wide transparent hit line for effortless hovering */}
+                <line
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
+                  stroke="transparent"
+                  strokeWidth={12 / ppu}
+                />
+                <line
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
+                  stroke={vis.stroke}
+                  strokeOpacity={vis.opacity}
+                  strokeWidth={vis.widthPx}
+                  strokeDasharray={vis.dash}
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            );
+          })}
+        </g>
+
+        {/* Nodes: Hubs (full rounded squares) and Dead-End Exits (small leaf dots) */}
+        <g className="road-nodes">
+          {visibleNodeIds.map((id) => {
+            const p = layout.pos.get(id)!;
+            const z = zoneById.get(id);
+            const meta = nodeMeta.get(id);
+            if (!z || !meta) return null;
+            const rMap = meta.radiusPx / ppu;
+            const isSelected = id === selected?.id;
+            const isCurrent = id === current?.id;
+            const isHome = id === home;
+            const isHighlighted = highlightedNodes.has(id);
+            const isCollapsed = collapsedHubs.has(id);
+            const isPinned = layout.pinned.has(id);
+
+            return (
+              <g
+                key={id}
+                data-node-id={id}
+                data-role={meta.role}
+                className={`rnode ${meta.role} ${meta.dimmed ? 'dim' : ''} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''}`}
+                transform={`translate(${p.x},${p.y})`}
+                onPointerEnter={() => { onHoverConn(null); onHoverNode(id); }}
+                onPointerLeave={() => onHoverNode(null)}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+                  nodeDrag.current = { id, startClient: { x: e.clientX, y: e.clientY }, moved: false };
+                }}
+              >
+                <circle className="hit" r={Math.max(12, meta.radiusPx + 6) / ppu} />
+                {meta.role === 'hub' ? (
+                  <>
+                    {(isSelected || isHighlighted) && (
+                      <rect
+                        x={-(rMap * 1.45)}
+                        y={-(rMap * 1.45)}
+                        width={rMap * 2.9}
+                        height={rMap * 2.9}
+                        rx={rMap * 0.55}
+                        fill="none"
+                        stroke={isSelected ? '#f8fafc' : '#93c5fd'}
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    <rect
+                      x={-rMap}
+                      y={-rMap}
+                      width={rMap * 2}
+                      height={rMap * 2}
+                      rx={rMap * 0.35}
+                      fill={z.hideout ? '#e2c066' : isCollapsed ? '#93c5fd' : '#d8e0ec'}
+                      fillOpacity={meta.dimmed ? 0.32 : 0.96}
+                      stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
+                      strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {isPinned && !meta.dimmed && (
+                      <circle r={rMap * 0.28} fill="#14161a" />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {(isSelected || isHighlighted) && (
+                      <circle
+                        r={rMap * 1.75}
+                        fill="none"
+                        stroke="#f8fafc"
+                        strokeWidth={1.8}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    <circle
+                      r={rMap}
+                      fill={WORLD_FILL[z.color] ?? '#94a3b8'}
+                      fillOpacity={meta.dimmed ? 0.34 : 0.95}
+                      stroke="#14161a"
+                      strokeWidth={1.4}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </>
+                )}
+              </g>
+            );
+          })}
+        </g>
+      </svg>
+
+      {/* Screen-space collision-free radial label layer (exact 1:1 px match with collision checks) */}
+      <svg className="label-overlay" width={px.w} height={px.h} aria-hidden="true">
+        {placedLabels.map((lbl) => (
+          <text
+            key={lbl.id}
+            data-label-id={lbl.id}
+            x={lbl.sx}
+            y={lbl.sy}
+            textAnchor={lbl.anchor}
+            fontSize={lbl.fontSizePx}
+            className={`node-label ${lbl.id === selected?.id ? 'sel' : ''} ${graph.roles.get(lbl.id) === 'hub' ? 'hub' : 'exit'}`}
+          >
+            {lbl.text}
+          </text>
+        ))}
+      </svg>
+
+      {/* Empty state */}
+      {conns.length === 0 && (
+        <div className="empty-overlay">
+          <p className="muted">No open portals mapped yet. Add one on the left to start building the road graph.</p>
+        </div>
+      )}
+
+      {/* Top-left toolbar: Jump search + Center on me / Home / Fit */}
+      <div className="map-toolbar">
+        <div className="jump-box">
+          <input
+            type="search"
+            value={jumpQuery}
+            placeholder="Jump to zone…"
+            aria-label="Jump to zone"
+            onFocus={() => setJumpOpen(true)}
+            onBlur={() => setTimeout(() => setJumpOpen(false), 140)}
+            onChange={(e) => { setJumpQuery(e.target.value); setJumpOpen(true); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && jumpOptions.length > 0) {
+                e.preventDefault();
+                onJumpToZone(jumpOptions[0]);
+                setJumpQuery('');
+                setJumpOpen(false);
+              } else if (e.key === 'Escape') {
+                setJumpOpen(false);
+              }
+            }}
+          />
+          {jumpOptions.length > 0 && (
+            <ul className="jump-options">
+              {jumpOptions.map((z) => (
+                <li
+                  key={z.id}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onJumpToZone(z);
+                    setJumpQuery('');
+                    setJumpOpen(false);
+                  }}
+                >
+                  <span>{z.name}</span>
+                  <small className="muted">{layout.pos.has(z.id) ? 'on map' : z.kind === 'road' ? z.id : z.color}</small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <button onClick={onCenterMe} disabled={!current && !home} title="Center on current location">◎ Me</button>
+        {home && <button onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}>⌂ Home</button>}
+        <button onClick={fitAll} title="Fit whole road graph">Fit</button>
+      </div>
+
+      {/* Hover tooltip: shows zone code (e.g. TNL-183), tier, and exact remaining timers */}
+      {tooltip && tipPos && (
+        <div
+          className="map-tooltip"
+          style={{
+            left: Math.min(px.w - 245, Math.max(12, tipPos.x + 14)),
+            top: Math.min(px.h - 150, Math.max(12, tipPos.y + 14)),
+          }}
+        >
+          {tooltip.kind === 'node' ? (
+            <>
+              <div className="tip-head">
+                <strong>{tooltip.zone.name}</strong>
+                <span className="tip-code">{tooltip.zone.id}{tooltip.zone.tier ? ` · T${tooltip.zone.tier}` : ''}</span>
+              </div>
+              <div className="muted small cap">
+                {tooltip.zone.kind === 'road'
+                  ? `Road hub${tooltip.zone.hideout ? ' · Hideout' : ''}`
+                  : `${tooltip.zone.color} zone exit`}
+              </div>
+              {tooltip.conns.length > 0 && (
+                <ul className="tip-list">
+                  {tooltip.conns.slice(0, 8).map((c) => {
+                    const other = zoneById.get(c.from === tooltip.zone.id ? c.to : c.from);
+                    const left = (c.expiresAt - now) / 60_000;
+                    return (
+                      <li key={c.id}>
+                        <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
+                        <span>{other?.name ?? '?'}</span>
+                        <b className={left < 120 ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
+                      </li>
+                    );
+                  })}
+                  {tooltip.conns.length > 8 && <li className="muted">+{tooltip.conns.length - 8} more…</li>}
+                </ul>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="tip-head">
+                <strong>{tooltip.from?.name ?? tooltip.conn.from} → {tooltip.to?.name ?? tooltip.conn.to}</strong>
+              </div>
+              <div className="tip-meta">
+                <i className={`dot-sz ${tooltip.conn.size === 20 ? 's20' : 's7'}`} />
+                <span>{tooltip.conn.size}-man</span>
+                <span>·</span>
+                <b className={(tooltip.conn.expiresAt - now) / 60_000 < 120 ? 'warn-time' : ''}>
+                  {formatExactRemaining((tooltip.conn.expiresAt - now) / 60_000)}
+                </b>
+              </div>
+              <div className="muted small">Mapped by {tooltip.conn.createdBy}</div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Small legend: blue = 7-man, yellow = 20-man, <2h fade, hub vs exit shapes */}
+      <div className="legend">
+        <span><i className="lg s7" />7-man</span>
+        <span><i className="lg s20" />20-man</span>
+        <span><i className="lg warn-lg" />&lt;2h</span>
+        <span><i className="sq hub-sq" />Hub</span>
+        <span><i className="dot exit-dot" />Exit</span>
+      </div>
+    </div>
+  );
+}

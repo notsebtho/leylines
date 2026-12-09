@@ -61,7 +61,9 @@ app.post<{ Params: { map: string }; Body: NewConnection }>('/api/maps/:map/conne
   const to = zoneById.get(b.to);
   if (!from || !to || from.id === to.id) return reply.code(400).send({ error: 'Pick two different zones' });
   if (from.kind === 'world' && to.kind === 'world') return reply.code(400).send({ error: 'At least one side must be a Roads zone' });
-  if (!SIZES.includes(b.size as PortalSize)) return reply.code(400).send({ error: 'Size must be 2, 7 or 20' });
+  if (!SIZES.includes(b.size as PortalSize)) {
+    return reply.code(400).send({ error: Number(b.size) === 2 ? 'Size 2 portals are not supported; use 7 or 20' : 'Size must be 7 or 20' });
+  }
   const minutes = Number(b.minutesLeft);
   if (!(minutes > 0 && minutes <= 24 * 60)) return reply.code(400).send({ error: 'Time left must be between 1 minute and 24 hours' });
   const seen = Math.max(0, Math.min(60, Number(b.seenMinutesAgo ?? 0)));
@@ -136,7 +138,7 @@ app.post<{ Params: { map: string }; Querystring: { dryRun?: string }; Body: Bulk
 
       const rawSize = it.size === undefined || it.size === '' ? DEFAULT_SIZE : Number(it.size);
       if (!SIZES.includes(rawSize as PortalSize)) {
-        errors.push({ index: i, error: 'Size must be 2, 7 or 20', item: it });
+        errors.push({ index: i, error: rawSize === 2 ? 'Size 2 portals are not supported; use 7 or 20' : 'Size must be 7 or 20', item: it });
         continue;
       }
       const size = rawSize as PortalSize;
@@ -228,6 +230,12 @@ const port = Number(process.env.PORT ?? 8787);
 const host = process.env.HOST ?? '0.0.0.0';
 await app.listen({ port, host });
 console.log(`API on http://${host}:${port} (auth: ${authCfg.authMode})`);
+const legacySize2 = db.legacySizeTwo();
+if (legacySize2.length > 0) {
+  console.warn(
+    `Notice: found ${legacySize2.length} existing size-2 connection row(s) in DB (not deleted; excluded from live map): ids=${legacySize2.slice(0, 10).map((r) => r.id).join(',')}`,
+  );
+}
 if (authCfg.authMode === 'discord' && !authCfg.guildId && !authCfg.adminUserIds.length) {
   console.warn('Warning: DISCORD_GUILD_ID is not set; only users in map_access or DISCORD_ADMIN_USER_IDS will have access.');
 }

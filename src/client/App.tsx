@@ -5,7 +5,10 @@ import type { RouteStep } from '../shared/route';
 import { formatMinutes } from '../shared/parse';
 import { api, getUser } from './api';
 import { Entry, type EntryMode } from './Entry';
-import { MapView } from './MapView';
+import { RoadGraph } from './RoadGraph';
+import { ContinentPanel } from './ContinentPanel';
+import { ExpiryList } from './ExpiryList';
+import { GHOST_MINUTES } from './edgeStyle';
 import { RoutePanel } from './RoutePanel';
 import { Stats } from './Stats';
 import { ZoneBadge } from './ZoneBadge';
@@ -57,9 +60,14 @@ export function App() {
   const [routeTo, setRouteTo] = useState<{ zone: Zone; n: number } | null>(null);
   const [home, setHome] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredConnId, setHoveredConnId] = useState<number | null>(null);
+  const [showContinent, setShowContinent] = useState(true);
+
   const setFrom = (z: Zone | null) => { setFromState(z); store.set('rm.from', z?.id ?? ''); };
   const center = (id: string) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }));
   const openZone = (z: Zone) => { setSelected(z); setTab('zone'); };
+  const jumpToZone = (z: Zone) => { setSelected(z); center(z.id); };
   const saveHome = (id: string | null) => api.setHome(id).then((r) => setHome(r.home)).catch((e) => alertLine(e));
 
   useEffect(() => {
@@ -82,7 +90,7 @@ export function App() {
 
   useEffect(() => {
     if (!hasAccess) return;
-    api.map().then((m) => { setHome(m.home); if (m.home) center(m.home); }).catch(() => {});
+    api.map().then((m) => { setHome(m.home); }).catch(() => {});
     api.list().then(setConns).catch(() => {});
     const stop = api.stream((m) => {
       if (m.type === 'home') return setHome(m.home);
@@ -165,7 +173,9 @@ export function App() {
     );
   }
 
-  const live = conns.filter((c) => c.expiresAt > now);
+  // Active portals (live) vs visible portals (including 5-min recently expired ghost window)
+  const visibleConns = conns.filter((c) => c.expiresAt > now - GHOST_MINUTES * 60_000);
+  const live = visibleConns.filter((c) => c.expiresAt > now);
   const here = from ? live.filter((c) => c.from === from.id || c.to === from.id) : [];
   const homeZone = home ? zoneById.get(home) ?? null : null;
   const tabs: Tab[] = [
@@ -200,8 +210,12 @@ export function App() {
                     {here.map((c) => {
                       const other = zoneById.get(c.from === from.id ? c.to : c.from)!;
                       return (
-                        <li key={c.id}>
-                          <button className="link" onClick={() => setFrom(other)} title="Go there">
+                        <li
+                          key={c.id}
+                          onMouseEnter={() => setHoveredConnId(c.id)}
+                          onMouseLeave={() => setHoveredConnId(null)}
+                        >
+                          <button className="link" onClick={() => { setFrom(other); center(other.id); }} title="Go there">
                             <ZoneBadge zone={other} compact />
                           </button>
                           <small>{formatMinutes((c.expiresAt - now) / 60_000)} · {c.size} · {c.createdBy}</small>
@@ -292,17 +306,72 @@ export function App() {
           </div>
         )}
       </aside>
-      <main className="mapwrap">
-        <MapView focus={focus} home={home} conns={live} route={activeTab === 'route' ? route : null} current={from} now={now} onPick={openZone} />
-        <div className="map-buttons">
-          {homeZone && <button onClick={() => center(homeZone.id)} title={`Center on ${homeZone.name}`}>⌂ Home</button>}
-          {from && from.id !== home && <button onClick={() => center(from.id)} title={`Center on ${from.name}`}>◎ Me</button>}
+
+      {/* Linked two-panel map workspace: Panel A (Road graph) + Panel B (Continent reference) */}
+      <main className={`workspace ${showContinent ? 'split' : 'solo'}`}>
+        <div className="panel-a-wrap">
+          <RoadGraph
+            conns={visibleConns}
+            now={now}
+            home={home}
+            current={from}
+            selected={selected}
+            route={activeTab === 'route' ? route : null}
+            focus={focus}
+            hoveredNodeId={hoveredNodeId}
+            hoveredConnId={hoveredConnId}
+            onHoverNode={setHoveredNodeId}
+            onHoverConn={setHoveredConnId}
+            onSelectZone={openZone}
+            onJumpToZone={jumpToZone}
+            onCenterMe={() => {
+              const target = from?.id ?? home;
+              if (target) {
+                const z = zoneById.get(target);
+                if (z) setSelected(z);
+                center(target);
+              }
+            }}
+            onCenterHome={() => {
+              if (home) {
+                const z = zoneById.get(home);
+                if (z) setSelected(z);
+                center(home);
+              }
+            }}
+          />
+          <div className="panel-a-top-right">
+            <button
+              className={`continent-toggle ${showContinent ? 'on' : ''}`}
+              onClick={() => setShowContinent((s) => !s)}
+              title="Toggle continent reference panel"
+            >
+              Continent
+            </button>
+            <ExpiryList
+              conns={visibleConns}
+              now={now}
+              hoveredConnId={hoveredConnId}
+              onHoverConn={setHoveredConnId}
+              onPickConn={(_c, target) => jumpToZone(target)}
+            />
+          </div>
         </div>
-        <div className="legend">
-          <span><i className="lg s2" />2</span><span><i className="lg s7" />7</span><span><i className="lg s20" />20</span>
-          <span><i className="dot c-blue" />blue</span><span><i className="dot c-yellow" />yellow</span>
-          <span><i className="dot c-red" />red</span><span><i className="dot c-black" />black</span><span><i className="sq" />Roads</span>
-        </div>
+
+        {showContinent && (
+          <ContinentPanel
+            conns={visibleConns}
+            now={now}
+            selected={selected}
+            hoveredNodeId={hoveredNodeId}
+            hoveredConnId={hoveredConnId}
+            onHoverNode={setHoveredNodeId}
+            onSelectZone={(z) => {
+              openZone(z);
+              center(z.id);
+            }}
+          />
+        )}
       </main>
     </div>
   );

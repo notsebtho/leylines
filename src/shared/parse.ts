@@ -1,6 +1,6 @@
 import { searchZones, type Zone } from './zones';
 
-export const SIZES = [2, 7, 20] as const;
+export const SIZES = [7, 20] as const;
 export type PortalSize = (typeof SIZES)[number];
 export const DEFAULT_SIZE: PortalSize = 7;
 
@@ -46,20 +46,25 @@ export function parseLine(line: string): LineParse {
   const words = rest.trim().split(/\s+/).filter(Boolean);
   let minutes: number | null = null;
   let size: PortalSize = DEFAULT_SIZE;
+  let invalidSize = false;
   const zoneWords: string[] = [];
   for (const w of words) {
     if (minutes === null) {
       const t = parseTime(w);
       if (t !== null) { minutes = t; continue; }
     }
-    if (/^\d+$/.test(w) && SIZES.includes(+w as PortalSize)) { size = +w as PortalSize; continue; }
+    if (/^\d+$/.test(w)) {
+      if (SIZES.includes(+w as PortalSize)) { size = +w as PortalSize; continue; }
+      if (+w === 2) { invalidSize = true; continue; }
+    }
     zoneWords.push(w);
   }
   const toQuery = zoneWords.join(' ');
   const toOptions = toQuery ? searchZones(toQuery, { limit: 5 }) : [];
   const from = fromQuery ? searchZones(fromQuery, { limit: 1 })[0] : undefined;
   const res: LineParse = { fromQuery, toQuery, minutes, size, from, to: toOptions[0], toOptions };
-  if (!toQuery) res.error = 'Type a zone name';
+  if (invalidSize) res.error = 'Size 2 portals are not supported; use 7 or 20';
+  else if (!toQuery) res.error = 'Type a zone name';
   else if (!res.to) res.error = `No zone matches "${toQuery}"`;
   else if (fromQuery && !from) res.error = `No zone matches "${fromQuery}"`;
   else if (minutes === null) res.error = 'Add the time left, like 4:12';

@@ -16,7 +16,7 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
 ## What's here
 
 - **Two entry modes** (Settings): a form with type-and-pick zone search, or one-line entry for power
-  users: `qii nus 4:12` (size 7 unless you add 2 or 20; `zone > zone 4:12` sets where you are).
+  users: `qii nus 4:12` (size 7 unless you add 20; `zone > zone 4:12` sets where you are).
   Saving makes the destination your next From, so a chain is just destination, time, Enter.
 - **Batch entry**: "Read the timer: 2 min ago" corrects the expiry when you enter several hops at once.
 - **World map built in**: Royal + Outlands zones placed from the game's own world-map positions, with

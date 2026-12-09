@@ -40,7 +40,7 @@ function Marker({ k, res, s }: { k: SlotKind; res?: string[]; s: number }) {
       );
     }
     default: // dungeons
-      return <path d={`M${-s} ${s * 0.7}Q0 ${-s * 1.6} ${s} ${s * 0.7}Z`} fill="#9b7be0" stroke="#231a33" strokeWidth={s * 0.12} />;
+      return <path d={`M${-s} ${s * 0.7}Q0 ${-s * 1.6} ${s} ${s * 0.7}Z`} fill="#6fb7c9" stroke="#182a30" strokeWidth={s * 0.12} />;
   }
 }
 

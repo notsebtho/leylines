@@ -48,9 +48,12 @@ describe('parseLine', () => {
   });
   it('takes an explicit size', () => expect(parseLine(`${words} 4:12 20`).size).toBe(20));
   it('takes an explicit from', () => {
-    const p = parseLine(`thetford > ${words} 1:05 2`);
+    const p = parseLine(`thetford > ${words} 1:05 20`);
     expect(p.from?.name).toMatch(/^Thetford/);
-    expect(p).toMatchObject({ minutes: 65, size: 2 });
+    expect(p).toMatchObject({ minutes: 65, size: 20 });
+  });
+  it('rejects size 2 portals', () => {
+    expect(parseLine(`${words} 4:12 2`).error).toMatch(/Size 2/);
   });
   it('asks for a time when missing', () => expect(parseLine(words).error).toMatch(/time/));
 });

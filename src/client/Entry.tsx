@@ -63,7 +63,10 @@ function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
   const [h, setH] = useState('');
   const [m, setM] = useState('');
   const [size, setSize] = useState<PortalSize>(() => {
-    try { return (Number(localStorage.getItem('rm.size')) || DEFAULT_SIZE) as PortalSize; } catch { return DEFAULT_SIZE; }
+    try {
+      const saved = Number(localStorage.getItem('rm.size'));
+      return SIZES.includes(saved as PortalSize) ? (saved as PortalSize) : DEFAULT_SIZE;
+    } catch { return DEFAULT_SIZE; }
   });
   const [seen, setSeen] = useState(0);
   const toRef = useRef<HTMLInputElement>(null);
