@@ -25,6 +25,7 @@ auth.registerRoutes(app);
 
 // live updates: one stream per open map tab
 const listeners = new Map<string, Set<(msg: string) => void>>();
+const closeStreams = new Set<() => void>();
 const broadcast = (mapId: string, payload: unknown) => {
   const msg = `data: ${JSON.stringify(payload)}\n\n`;
   for (const send of listeners.get(mapId) ?? []) send(msg);
@@ -200,12 +201,21 @@ app.get<{ Params: { map: string }; Querystring: { days?: string } }>('/api/maps/
 
 app.get<{ Params: { map: string } }>('/api/maps/:map/stream', (req, reply) => {
   if (!auth.requireMapAccess(req, reply, req.params.map, 'view')) return;
+  reply.hijack();
   reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+  reply.raw.write(': connected\n\n');
   const send = (m: string) => reply.raw.write(m);
   const set = listeners.get(req.params.map) ?? listeners.set(req.params.map, new Set()).get(req.params.map)!;
   set.add(send);
   const ping = setInterval(() => reply.raw.write(': ping\n\n'), 25_000);
-  req.raw.on('close', () => { clearInterval(ping); set.delete(send); });
+  const cleanup = () => {
+    clearInterval(ping);
+    set.delete(send);
+    closeStreams.delete(cleanup);
+    if (!reply.raw.writableEnded) reply.raw.end();
+  };
+  closeStreams.add(cleanup);
+  req.raw.on('close', cleanup);
 });
 
 if (process.env.NODE_ENV === 'production') {
@@ -222,9 +232,16 @@ if (authCfg.authMode === 'discord' && !authCfg.guildId && !authCfg.adminUserIds.
   console.warn('Warning: DISCORD_GUILD_ID is not set; only users in map_access or DISCORD_ADMIN_USER_IDS will have access.');
 }
 
+let closing = false;
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.on(sig, async () => {
-    await app.close();
+    if (closing) return;
+    closing = true;
+    const force = setTimeout(() => process.exit(0), 2000);
+    force.unref();
+    for (const close of [...closeStreams]) close();
+    app.server.closeAllConnections?.();
+    await app.close().catch(() => {});
     process.exit(0);
   });
 }

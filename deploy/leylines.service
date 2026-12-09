@@ -13,6 +13,7 @@ EnvironmentFile=/etc/leylines.env
 ExecStart=/opt/leylines/node_modules/.bin/tsx src/server/index.ts
 Restart=on-failure
 RestartSec=3
+TimeoutStopSec=5
 
 # Hardening
 NoNewPrivileges=true
