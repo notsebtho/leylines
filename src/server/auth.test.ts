@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canUserSetHome, createAuth, evaluateAccess, loadAuthConfig, parseCookies } from './auth';
+import { createAuth, evaluateAccess, loadAuthConfig, parseCookies } from './auth';
 import { openDb, type UserRecord } from './db';
 
 const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
@@ -8,6 +8,7 @@ const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
   discordName: 'AliceNick',
   ign: null,
   portalBind: null,
+  homeZone: null,
   displayName: 'AliceNick',
   avatar: null,
   guilds: ['g1'],
@@ -22,7 +23,6 @@ describe('access evaluation', () => {
     const cfg = loadAuthConfig({ DISCORD_CLIENT_ID: 'id', DISCORD_CLIENT_SECRET: 'sec', DISCORD_GUILD_ID: 'g1' });
     expect(evaluateAccess(baseUser(), cfg, [])).toBe('edit');
     expect(evaluateAccess(baseUser({ guilds: ['other'] }), cfg, [])).toBe('none');
-    expect(canUserSetHome('edit', cfg, [])).toBe(true);
   });
 
   it('enforces view/edit/admin role gates inside the guild', () => {
@@ -39,8 +39,6 @@ describe('access evaluation', () => {
     expect(evaluateAccess(baseUser({ roles: ['r-view', 'r-edit'] }), cfg, [])).toBe('edit');
     expect(evaluateAccess(baseUser({ roles: ['r-admin'] }), cfg, [])).toBe('admin');
     expect(evaluateAccess(baseUser({ guilds: ['other'], roles: ['r-admin'] }), cfg, [])).toBe('none');
-    expect(canUserSetHome('edit', cfg, [])).toBe(false);
-    expect(canUserSetHome('admin', cfg, [])).toBe(true);
   });
 
   it('grants admin to guild owner, DISCORD_ADMIN_USER_IDS, and map_access DB rules', () => {
@@ -109,14 +107,15 @@ describe('db users, sessions, and IGN display names', () => {
     expect(db.live('main')[0].createdBy).toBe('SebDiscord');
     expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebDiscord', added: 1 });
 
-    // Setting IGN and portalBind updates user and persists across Discord refreshes
+    // Setting IGN, portalBind, and homeZone updates user and persists across Discord refreshes
     const updated = db.setUserIgn(u1.id, 'SebInGame')!;
     expect(updated.displayName).toBe('SebInGame');
     expect(db.setUserPortalBind(u1.id, '4301')?.portalBind).toBe('4301');
+    expect(db.setUserHome(u1.id, 'TNL-193')?.homeZone).toBe('TNL-193');
     expect(db.live('main')[0].createdBy).toBe('SebInGame');
     expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebInGame', added: 1 });
 
-    // Re-logging in via Discord preserves IGN and portalBind while refreshing Discord nick/roles
+    // Re-logging in via Discord preserves IGN, portalBind, and homeZone while refreshing Discord nick/roles
     const refreshed = db.upsertUser({
       id: '12345',
       username: 'seb',
@@ -128,6 +127,7 @@ describe('db users, sessions, and IGN display names', () => {
     });
     expect(refreshed.ign).toBe('SebInGame');
     expect(refreshed.portalBind).toBe('4301');
+    expect(refreshed.homeZone).toBe('TNL-193');
     expect(refreshed.displayName).toBe('SebInGame');
     expect(refreshed.roles).toEqual(['r1', 'r2']);
 

@@ -21,10 +21,10 @@ export interface AuthUser {
   discordName: string;
   ign: string | null;
   portalBind: string | null;
+  homeZone: string | null;
   displayName: string;
   avatarUrl: string | null;
   access: AccessLevel;
-  canSetHome: boolean;
 }
 
 export interface AuthStatus {

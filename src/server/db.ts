@@ -9,6 +9,7 @@ export interface UserRecord {
   discordName: string;
   ign: string | null;
   portalBind: string | null;
+  homeZone: string | null;
   displayName: string;
   avatar: string | null;
   guilds: string[];
@@ -89,8 +90,12 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'home_zone')) {
     db.exec(`alter table maps add column home_zone text`);
   }
-  if (!(db.prepare(`pragma table_info(users)`).all() as any[]).some((c) => c.name === 'portal_bind')) {
+  const userCols = db.prepare(`pragma table_info(users)`).all() as any[];
+  if (!userCols.some((c) => c.name === 'portal_bind')) {
     db.exec(`alter table users add column portal_bind text`);
+  }
+  if (!userCols.some((c) => c.name === 'home_zone')) {
+    db.exec(`alter table users add column home_zone text`);
   }
   db.prepare(`insert or ignore into maps (id,name,owner,created_at) values ('main','Main map','system',?)`).run(Date.now());
 
@@ -101,6 +106,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   const userRow = (r: any): UserRecord => {
     const ign = (r.ign as string | null) ?? null;
     const portalBind = (r.portal_bind as string | null) ?? null;
+    const homeZone = (r.home_zone as string | null) ?? null;
     const discordName = r.discord_name as string;
     return {
       id: r.id,
@@ -108,6 +114,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       discordName,
       ign,
       portalBind,
+      homeZone,
       displayName: (ign && ign.trim()) || discordName || r.username,
       avatar: (r.avatar as string | null) ?? null,
       guilds: JSON.parse(r.guilds_json || '[]'),
@@ -160,6 +167,10 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     },
     setUserPortalBind(id: string, portalBind: string | null): UserRecord | null {
       db.prepare(`update users set portal_bind=?, updated_at=? where id=?`).run(portalBind, Date.now(), id);
+      return this.getUser(id);
+    },
+    setUserHome(id: string, homeZone: string | null): UserRecord | null {
+      db.prepare(`update users set home_zone=?, updated_at=? where id=?`).run(homeZone, Date.now(), id);
       return this.getUser(id);
     },
     createSession(userId: string, ttlMs = 30 * 86_400_000): string {

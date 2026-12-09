@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AccessLevel, AuthUser } from '../shared/types';
 import { PORTAL_BIND_IDS } from '../shared/route';
+import { zoneById } from '../shared/zones';
 import type { AccessRule, Db, UserRecord } from './db';
 
 const SESSION_COOKIE = 'leylines_session';
@@ -75,11 +76,6 @@ export function evaluateAccess(user: UserRecord, cfg: AuthConfig, dbRules: Acces
   return level;
 }
 
-export function canUserSetHome(level: AccessLevel, cfg: AuthConfig, dbRules: AccessRule[]): boolean {
-  const hasAdminGate = cfg.adminRoleIds.length > 0 || cfg.adminUserIds.length > 0 || dbRules.some((r) => r.level === 'admin');
-  return hasAdminGate ? level === 'admin' : RANK[level] >= RANK.edit;
-}
-
 export function hasAccess(level: AccessLevel, required: Exclude<AccessLevel, 'none'>): boolean {
   return RANK[level] >= RANK[required];
 }
@@ -137,17 +133,17 @@ function avatarUrlOf(u: UserRecord): string | null {
   return u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64` : null;
 }
 
-function toAuthUser(u: UserRecord, access: AccessLevel, canSetHome: boolean): AuthUser {
+function toAuthUser(u: UserRecord, access: AccessLevel): AuthUser {
   return {
     id: u.id,
     username: u.username,
     discordName: u.discordName,
     ign: u.ign,
     portalBind: u.portalBind,
+    homeZone: u.homeZone,
     displayName: u.displayName,
     avatarUrl: avatarUrlOf(u),
     access,
-    canSetHome,
   };
 }
 
@@ -187,7 +183,7 @@ export function createAuth(db: Db, cfg: AuthConfig) {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       return {
         user: name
-          ? { id: name, username: name, discordName: name, ign: null, portalBind: null, displayName: name, avatarUrl: null, access: 'admin', canSetHome: true }
+          ? { id: name, username: name, discordName: name, ign: null, portalBind: null, homeZone: null, displayName: name, avatarUrl: null, access: 'admin' }
           : null,
       };
     }
@@ -195,7 +191,7 @@ export function createAuth(db: Db, cfg: AuthConfig) {
     if (!u) return { user: null };
     const rules = db.getAccessRules(mapId);
     const access = evaluateAccess(u, cfg, rules);
-    return { user: toAuthUser(u, access, canUserSetHome(access, cfg, rules)) };
+    return { user: toAuthUser(u, access) };
   };
 
   const isApiKeyRequest = (req: FastifyRequest): boolean => {
@@ -224,19 +220,19 @@ export function createAuth(db: Db, cfg: AuthConfig) {
         reply.code(403).send({ error: 'Admin access required' });
         return null;
       }
-      return { id: 'api', username: 'api', discordName: 'API', ign: null, portalBind: null, displayName: 'API', avatarUrl: null, access: 'edit', canSetHome: false };
+      return { id: 'api', username: 'api', discordName: 'API', ign: null, portalBind: null, homeZone: null, displayName: 'API', avatarUrl: null, access: 'edit' };
     }
     if (cfg.authMode === 'dev') {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       // In dev mode, allow read-only GET/stream without a name so the UI loads like before; writes require a name.
       if (!name) {
         if (required === 'view') {
-          return { id: 'dev', username: 'dev', discordName: 'dev', ign: null, portalBind: null, displayName: 'dev', avatarUrl: null, access: 'view', canSetHome: false };
+          return { id: 'dev', username: 'dev', discordName: 'dev', ign: null, portalBind: null, homeZone: null, displayName: 'dev', avatarUrl: null, access: 'view' };
         }
         reply.code(401).send({ error: 'Set your name first' });
         return null;
       }
-      return { id: name, username: name, discordName: name, ign: null, portalBind: null, displayName: name, avatarUrl: null, access: 'admin', canSetHome: true };
+      return { id: name, username: name, discordName: name, ign: null, portalBind: null, homeZone: null, displayName: name, avatarUrl: null, access: 'admin' };
     }
     const { user } = resolveForMap(req, mapId);
     if (!user) {
@@ -258,7 +254,7 @@ export function createAuth(db: Db, cfg: AuthConfig) {
       return { authMode: 'discord' as const, user };
     });
 
-    app.put<{ Body: { ign?: string | null; portalBind?: string | null }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
+    app.put<{ Body: { ign?: string | null; portalBind?: string | null; homeZone?: string | null }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
       if (cfg.authMode === 'dev') return reply.code(400).send({ error: 'Discord sign-in is not enabled' });
       const current = resolveSessionUser(req);
       if (!current) return reply.code(401).send({ error: 'Sign in with Discord first' });
@@ -273,11 +269,18 @@ export function createAuth(db: Db, cfg: AuthConfig) {
         }
         updated = db.setUserPortalBind(current.id, pb);
       }
+      if (req.body && 'homeZone' in req.body) {
+        const hz = req.body.homeZone ? String(req.body.homeZone).trim() : null;
+        if (hz !== null && !zoneById.has(hz)) {
+          return reply.code(400).send({ error: 'Unknown zone' });
+        }
+        updated = db.setUserHome(current.id, hz);
+      }
       if (!updated) return reply.code(404).send({ error: 'User not found' });
       const mapId = req.query.map || 'main';
       const rules = db.getAccessRules(mapId);
       const access = evaluateAccess(updated, cfg, rules);
-      return { user: toAuthUser(updated, access, canUserSetHome(access, cfg, rules)) };
+      return { user: toAuthUser(updated, access) };
     });
 
     app.get('/api/auth/discord', async (req, reply) => {

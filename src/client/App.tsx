@@ -64,7 +64,10 @@ export function App() {
   const [route, setRoute] = useState<RouteStep[] | null>(null);
   const [takenRoute, setTakenRoute] = useState<RouteStep[] | null>(null);
   const [routeTo, setRouteTo] = useState<{ zone: Zone; n: number } | null>(null);
-  const [home, setHome] = useState<string | null>(null);
+  const [home, setHome] = useState<string | null>(() => {
+    const saved = store.get('rm.home');
+    return saved && zoneById.has(saved) ? saved : null;
+  });
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<number | null>(null);
@@ -79,7 +82,16 @@ export function App() {
   const center = (id: string) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }));
   const openZone = (z: Zone) => { setSelected(z); setTab('zone'); };
   const jumpToZone = (z: Zone) => { setSelected(z); center(z.id); };
-  const saveHome = (id: string | null) => api.setHome(id).then((r) => setHome(r.home)).catch((e) => alertLine(e));
+  const saveHome = (id: string | null) => {
+    const next = id && zoneById.has(id) ? id : null;
+    setHome(next);
+    store.set('rm.home', next ?? '');
+    if (auth?.authMode === 'discord' && auth.user) {
+      api.updateMe({ homeZone: next })
+        .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
+        .catch((e) => alertLine(e));
+    }
+  };
 
   useEffect(() => {
     api.me()
@@ -91,6 +103,11 @@ export function App() {
             const pb = res.user.portalBind && PORTAL_BIND_IDS.has(res.user.portalBind) ? res.user.portalBind : null;
             setPortalBindState(pb);
             store.set('rm.portalBind', pb ?? '');
+          }
+          if (res.user.homeZone !== undefined) {
+            const hz = res.user.homeZone && zoneById.has(res.user.homeZone) ? res.user.homeZone : null;
+            setHome(hz);
+            store.set('rm.home', hz ?? '');
           }
         }
         if (res.authMode === 'dev') setTab(getUser() ? 'add' : 'settings');
@@ -104,14 +121,11 @@ export function App() {
 
   const hasAccess = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && auth.user.access !== 'none'));
   const canEdit = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && (auth.user.access === 'edit' || auth.user.access === 'admin')));
-  const canSetHome = auth !== null && (auth.authMode === 'dev' || Boolean(auth.user?.canSetHome));
 
   useEffect(() => {
     if (!hasAccess) return;
-    api.map().then((m) => { setHome(m.home); }).catch(() => {});
     api.list().then(setConns).catch(() => {});
     const stop = api.stream((m) => {
-      if (m.type === 'home') return setHome(m.home);
       setConns((cs) => (m.type === 'delete' ? cs.filter((c) => c.id !== m.id) : [...cs.filter((c) => c.id !== m.conn.id), m.conn]));
     });
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -314,7 +328,7 @@ export function App() {
         {activeTab === 'zone' && selected && (
           <ZonePanel
             zone={selected} conns={live} now={now} isHome={selected.id === home}
-            canEdit={canEdit} canSetHome={canSetHome}
+            canEdit={canEdit}
             onFrom={() => { setFrom(selected); setTab('add'); }}
             onRouteTo={() => { setRouteTo((r) => ({ zone: selected, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
             onSetHome={() => saveHome(selected.id)}
@@ -390,9 +404,7 @@ export function App() {
                 </p>
               </>
             )}
-            {canSetHome && (
-              <ZonePicker label="Our home (shared with the whole map)" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="e.g. your hideout zone" />
-            )}
+            <ZonePicker label="Your home" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="e.g. your hideout zone or city" />
           </div>
         )}
       </aside>

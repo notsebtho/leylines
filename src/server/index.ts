@@ -36,17 +36,6 @@ app.get<{ Params: { map: string } }>('/api/maps/:map', async (req, reply) => {
   return db.getMap(req.params.map) ?? reply.code(404).send({ error: 'No such map' });
 });
 
-app.put<{ Params: { map: string }; Body: { home: string | null } }>('/api/maps/:map/home', async (req, reply) => {
-  const user = auth.requireMapAccess(req, reply, req.params.map, 'edit');
-  if (!user) return;
-  if (!user.canSetHome) return reply.code(403).send({ error: 'Admin access required' });
-  const home = req.body?.home ?? null;
-  if (home !== null && !zoneById.has(home)) return reply.code(400).send({ error: 'Unknown zone' });
-  db.setHome(req.params.map, home);
-  broadcast(req.params.map, { type: 'home', home });
-  return { home };
-});
-
 app.get<{ Params: { map: string } }>('/api/maps/:map/connections', async (req, reply) => {
   if (!auth.requireMapAccess(req, reply, req.params.map, 'view')) return;
   return db.live(req.params.map);

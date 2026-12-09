@@ -31,7 +31,8 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
   panel with a Picture / Layout switch, falling back to the drawn layout if an image is missing. Set
   `VITE_ZONE_IMAGE_BASE` (e.g. in `.env.local`) to serve them from a different base URL, or set it empty to
   use the drawn layout only.
-- **Guild home**: set once in Settings (shared with the whole map); the Home button centers on it.
+- **Personal home & portal lock**: each member can set their own home zone (used by the Home button and
+  default route start) and bound Outlands portal city in Settings.
 - **Live updates** to every open map over server-sent events.
 
 ## Discord sign-in & access

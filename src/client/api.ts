@@ -4,8 +4,7 @@ export const MAP_ID = 'main';
 
 export type StreamMsg =
   | { type: 'upsert'; conn: Connection }
-  | { type: 'delete'; id: number }
-  | { type: 'home'; home: string | null };
+  | { type: 'delete'; id: number };
 
 export function getUser(): string {
   try { return localStorage.getItem('rm.user') ?? ''; } catch { return ''; }
@@ -29,11 +28,10 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 
 export const api = {
   me: () => call<AuthStatus>('GET', `/api/auth/me?map=${MAP_ID}`),
-  updateMe: (patch: { ign?: string | null; portalBind?: string | null }) =>
+  updateMe: (patch: { ign?: string | null; portalBind?: string | null; homeZone?: string | null }) =>
     call<{ user: AuthUser }>('PUT', `/api/auth/me?map=${MAP_ID}`, patch),
   logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
   map: () => call<{ id: string; name: string; home: string | null }>('GET', `/api/maps/${MAP_ID}`),
-  setHome: (home: string | null) => call<{ home: string | null }>('PUT', `/api/maps/${MAP_ID}/home`, { home }),
   list: () => call<Connection[]>('GET', `/api/maps/${MAP_ID}/connections`),
   add: (c: NewConnection) =>
     call<{ conn: Connection; result: 'added' | 'unchanged' | 'corrected' }>('POST', `/api/maps/${MAP_ID}/connections`, c),

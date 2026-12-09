@@ -106,14 +106,13 @@ interface Props {
   now: number;
   isHome: boolean;
   canEdit: boolean;
-  canSetHome: boolean;
   onFrom: () => void;
   onRouteTo: () => void;
   onSetHome: () => void;
   onPick: (z: Zone) => void;
 }
 
-export function ZonePanel({ zone, conns, now, isHome, canEdit, canSetHome, onFrom, onRouteTo, onSetHome, onPick }: Props) {
+export function ZonePanel({ zone, conns, now, isHome, canEdit, onFrom, onRouteTo, onSetHome, onPick }: Props) {
   const [d, setD] = useState<Details | null>(null);
   const [view, setView] = useState<'picture' | 'layout'>(IMAGE_BASE ? 'picture' : 'layout');
   const [noPic, setNoPic] = useState(false);
@@ -178,7 +177,7 @@ export function ZonePanel({ zone, conns, now, isHome, canEdit, canSetHome, onFro
           </ul>
         )}
       </section>
-      {canSetHome && !isHome && <button className="ghost wide" onClick={onSetHome}>Make this our home</button>}
+      {!isHome && <button className="ghost wide" onClick={onSetHome}>Set as my home</button>}
     </div>
   );
 }
