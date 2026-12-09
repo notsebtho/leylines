@@ -34,239 +34,83 @@ const KEY_ORDER: SlotKind[] = [
   'portal', 'mists', 'dungeon_raid', 'dungeon_group', 'dungeon_solo',
 ];
 
-/** Styled treasure chest icon (green = solo, blue = group, gold = raid/boss) centered at (0, 0). */
-function ChestGlyph({
-  s,
-  body,
-  lid,
-  stroke,
-  clasp,
-  ornate = false,
-}: {
-  s: number;
-  body: string;
-  lid: string;
-  stroke: string;
-  clasp: string;
-  ornate?: boolean;
-}) {
-  const w = s * 1.15;
-  const h = s * 0.9;
-  const sw = s * 0.16;
-  return (
-    <g>
-      {/* Subtle dark halo for legibility over both dark terrain and bright gold roads */}
-      <rect
-        x={-w - sw}
-        y={-h - sw}
-        width={(w + sw) * 2}
-        height={(h + sw) * 2}
-        rx={s * 0.4}
-        fill="#0d0f14"
-        fillOpacity={0.72}
-      />
-      {/* Chest lower body */}
-      <rect
-        x={-w}
-        y={-h * 0.18}
-        width={w * 2}
-        height={h * 1.16}
-        rx={s * 0.18}
-        fill={body}
-        stroke={stroke}
-        strokeWidth={sw}
-      />
-      {/* Arched chest lid */}
-      <path
-        d={`M${-w} ${-h * 0.12} Q${-w} ${-h * 0.96} 0 ${-h * 0.96} Q${w} ${-h * 0.96} ${w} ${-h * 0.12} Z`}
-        fill={lid}
-        stroke={stroke}
-        strokeWidth={sw}
-        strokeLinejoin="round"
-      />
-      {/* Vertical trim straps for blue/gold chests */}
-      {ornate && (
-        <>
-          <line x1={-w * 0.56} y1={-h * 0.82} x2={-w * 0.56} y2={h * 0.92} stroke={clasp} strokeWidth={s * 0.15} strokeOpacity={0.85} />
-          <line x1={w * 0.56} y1={-h * 0.82} x2={w * 0.56} y2={h * 0.92} stroke={clasp} strokeWidth={s * 0.15} strokeOpacity={0.85} />
-        </>
-      )}
-      {/* Seam + center lock clasp */}
-      <line x1={-w} y1={-h * 0.12} x2={w} y2={-h * 0.12} stroke={stroke} strokeWidth={sw * 0.95} />
-      <rect
-        x={-s * 0.24}
-        y={-s * 0.34}
-        width={s * 0.48}
-        height={s * 0.52}
-        rx={s * 0.1}
-        fill={clasp}
-        stroke={stroke}
-        strokeWidth={sw * 0.7}
-      />
-    </g>
-  );
-}
+const SLOT_ICON: Partial<Record<SlotKind, string>> = {
+  camp_solo: '/icons/chest-green.webp',
+  camp_group: '/icons/chest-blue.webp',
+  boss: '/icons/chest-gold.webp',
+  hideout: '/icons/hideout.webp',
+  dungeon_solo: '/icons/dungeon-solo.webp',
+  dungeon_group: '/icons/dungeon-group.webp',
+  dungeon_raid: '/icons/dungeon-raid.webp',
+};
 
-/** Recognisable miniature resource icon centered at (0, 0) with half-size `s`. */
-function ResourceGlyph({ type, s }: { type: string; s: number }) {
-  const sw = s * 0.16;
-  switch (type) {
-    case 'wood':
-      // Pine tree + trunk
-      return (
-        <g>
-          <rect x={-s * 0.2} y={s * 0.32} width={s * 0.4} height={s * 0.58} fill="#9c6b3b" stroke="#24170b" strokeWidth={sw * 0.7} />
-          <path
-            d={`M0 ${-s * 0.95} L${s * 0.78} ${s * 0.05} L${s * 0.36} ${s * 0.05} L${s * 0.88} ${s * 0.52} L${-s * 0.88} ${s * 0.52} L${-s * 0.36} ${s * 0.05} L${-s * 0.78} ${s * 0.05} Z`}
-            fill="#56b368"
-            stroke="#132b18"
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
-        </g>
-      );
-    case 'rock':
-      // Faceted stone block
-      return (
-        <g>
-          <path
-            d={`M${-s * 0.88} ${s * 0.42} L${-s * 0.65} ${-s * 0.56} L${s * 0.15} ${-s * 0.84} L${s * 0.88} ${-s * 0.22} L${s * 0.72} ${s * 0.72} L${-s * 0.38} ${s * 0.78} Z`}
-            fill="#cfc9bc"
-            stroke="#262420"
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
-          <path
-            d={`M${-s * 0.65} ${-s * 0.56} L${s * 0.05} ${s * 0.05} L${s * 0.88} ${-s * 0.22} L${s * 0.72} ${s * 0.72} L${-s * 0.38} ${s * 0.78} L${-s * 0.88} ${s * 0.42} Z`}
-            fill="#9b9589"
-            fillOpacity={0.55}
-          />
-        </g>
-      );
-    case 'ore':
-      // Metallic ore chunk with bright crystal facets
-      return (
-        <g>
-          <path
-            d={`M${-s * 0.82} ${s * 0.55} L${-s * 0.7} ${-s * 0.25} L${-s * 0.15} ${-s * 0.88} L${s * 0.62} ${-s * 0.52} L${s * 0.86} ${s * 0.32} L${s * 0.18} ${s * 0.82} Z`}
-            fill="#7da4c9"
-            stroke="#142334"
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
-          <path
-            d={`M${-s * 0.15} ${-s * 0.88} L${s * 0.26} ${-s * 0.12} L${-s * 0.42} ${s * 0.08} Z`}
-            fill="#dbeafe"
-            fillOpacity={0.85}
-          />
-        </g>
-      );
-    case 'fiber':
-      // Golden hemp/wheat leaf sheaf
-      return (
-        <g>
-          <path
-            d={`M0 ${s * 0.88} Q${-s * 0.15} 0 ${-s * 0.72} ${-s * 0.55} Q${-s * 0.08} ${-s * 0.48} 0 ${s * 0.12} Q${s * 0.08} ${-s * 0.48} ${s * 0.72} ${-s * 0.55} Q${s * 0.15} 0 0 ${s * 0.88} Z`}
-            fill="#e5cf65"
-            stroke="#332b0d"
-            strokeWidth={sw * 0.9}
-            strokeLinejoin="round"
-          />
-          <path
-            d={`M0 ${s * 0.65} Q${-s * 0.22} ${-s * 0.35} 0 ${-s * 0.95} Q${s * 0.22} ${-s * 0.35} 0 ${s * 0.65} Z`}
-            fill="#f5e79e"
-            stroke="#332b0d"
-            strokeWidth={sw * 0.8}
-          />
-        </g>
-      );
-    case 'hide':
-      // Stretched leather hide pelt
-      return (
-        <path
-          d={`M${-s * 0.78} ${-s * 0.72} Q0 ${-s * 0.42} ${s * 0.78} ${-s * 0.72} Q${s * 0.52} 0 ${s * 0.84} ${s * 0.68} Q0 ${s * 0.45} ${-s * 0.84} ${s * 0.68} Q${-s * 0.52} 0 ${-s * 0.78} ${-s * 0.72} Z`}
-          fill="#c97b52"
-          stroke="#2f170c"
-          strokeWidth={sw}
-          strokeLinejoin="round"
-        />
-      );
-    default:
-      return <circle r={s * 0.7} fill="#9ca3af" stroke="#1f2937" strokeWidth={sw} />;
-  }
-}
+const RES_ICON: Record<string, string> = {
+  wood: '/icons/res-wood.webp',
+  rock: '/icons/res-rock.webp',
+  ore: '/icons/res-ore.webp',
+  fiber: '/icons/res-fiber.webp',
+  hide: '/icons/res-hide.webp',
+};
 
 function Marker({ k, res, s }: { k: SlotKind; res?: string[]; s: number }) {
-  switch (k) {
-    case 'portal':
+  if (k === 'portal') {
+    return (
+      <g>
+        <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.55} />
+        <circle r={s * 0.82} fill="none" stroke="#e8a33d" strokeWidth={s * 0.34} />
+      </g>
+    );
+  }
+  if (k === 'mists') {
+    return (
+      <g>
+        <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.55} />
+        <circle r={s * 0.82} fill="none" stroke="#6fd0d8" strokeWidth={s * 0.34} />
+      </g>
+    );
+  }
+  if (k === 'resource') {
+    const list = (res && res.length > 0 ? res.slice(0, 2) : ['rock']).filter((r) => r in RES_ICON);
+    if (list.length <= 1) {
+      const href = RES_ICON[list[0] ?? 'rock'];
+      const sz = s * 2.1;
       return (
         <g>
-          <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.55} />
-          <circle r={s * 0.82} fill="none" stroke="#e8a33d" strokeWidth={s * 0.34} />
-        </g>
-      );
-    case 'mists':
-      return (
-        <g>
-          <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.55} />
-          <circle r={s * 0.82} fill="none" stroke="#6fd0d8" strokeWidth={s * 0.34} />
-        </g>
-      );
-    case 'hideout':
-      return (
-        <path
-          d={`M${-s * 0.95} ${s * 0.8}V${-s * 0.1}L0 ${-s * 0.95}L${s * 0.95} ${-s * 0.1}V${s * 0.8}Z`}
-          fill="#d8e0ec"
-          stroke="#14161a"
-          strokeWidth={s * 0.2}
-          strokeLinejoin="round"
-        />
-      );
-    case 'camp_solo':
-      return <ChestGlyph s={s * 0.96} body="#22c55e" lid="#4ade80" stroke="#0b2615" clasp="#fef08a" />;
-    case 'camp_group':
-      return <ChestGlyph s={s * 1.08} body="#2563eb" lid="#60a5fa" stroke="#0c1b3b" clasp="#e0f2fe" ornate />;
-    case 'boss':
-      return <ChestGlyph s={s * 1.22} body="#eab308" lid="#fde047" stroke="#2e1e04" clasp="#ffffff" ornate />;
-    case 'resource': {
-      const list = res && res.length > 0 ? res.slice(0, 2) : ['rock'];
-      if (list.length === 1) {
-        return (
-          <g>
-            <circle r={s * 1.02} fill="#0d0f14" fillOpacity={0.74} />
-            <ResourceGlyph type={list[0]} s={s * 0.82} />
-          </g>
-        );
-      }
-      // Dual resource site (all Roads resource spots pair two resources): clean dark pill with both icons
-      return (
-        <g>
-          <rect
-            x={-s * 1.55}
-            y={-s * 0.92}
-            width={s * 3.1}
-            height={s * 1.84}
-            rx={s * 0.92}
-            fill="#0d0f14"
-            fillOpacity={0.78}
-            stroke="#363d4a"
-            strokeWidth={s * 0.12}
-          />
-          <g transform={`translate(${-s * 0.72},0)`}><ResourceGlyph type={list[0]} s={s * 0.72} /></g>
-          <g transform={`translate(${s * 0.72},0)`}><ResourceGlyph type={list[1]} s={s * 0.72} /></g>
+          <circle r={s * 1.1} fill="#0d0f14" fillOpacity={0.72} />
+          <image href={href} x={-sz / 2} y={-sz / 2} width={sz} height={sz} />
         </g>
       );
     }
-    default: // dungeons
-      return (
-        <path
-          d={`M${-s * 0.95} ${s * 0.7}Q0 ${-s * 1.55} ${s * 0.95} ${s * 0.7}Z`}
-          fill="#6fb7c9"
-          stroke="#132228"
-          strokeWidth={s * 0.18}
+    const sz = s * 1.68;
+    return (
+      <g>
+        <rect
+          x={-s * 1.72}
+          y={-s * 1.02}
+          width={s * 3.44}
+          height={s * 2.04}
+          rx={s * 1.02}
+          fill="#0d0f14"
+          fillOpacity={0.78}
+          stroke="#363d4a"
+          strokeWidth={s * 0.12}
         />
-      );
+        <image href={RES_ICON[list[0]]} x={-s * 0.78 - sz / 2} y={-sz / 2} width={sz} height={sz} />
+        <image href={RES_ICON[list[1]]} x={s * 0.78 - sz / 2} y={-sz / 2} width={sz} height={sz} />
+      </g>
+    );
   }
+
+  const href = SLOT_ICON[k];
+  if (!href) return null;
+  const scale = k === 'boss' ? 2.85 : k === 'camp_group' ? 2.55 : k === 'camp_solo' ? 2.3 : 2.35;
+  const sz = s * scale;
+  return (
+    <g>
+      <circle r={sz * 0.46} fill="#0d0f14" fillOpacity={0.62} />
+      <image href={href} x={-sz / 2} y={-sz / 2} width={sz} height={sz} />
+    </g>
+  );
 }
 
 function ZoneKey({ d }: { d: Details }) {
@@ -279,18 +123,21 @@ function ZoneKey({ d }: { d: Details }) {
         if (k === 'resource' && resTypes.length > 0) {
           return (
             <span key={k}>
-              {resTypes.map((rt) => (
-                <svg key={rt} viewBox="-12 -12 24 24" width="14" height="14" aria-hidden="true">
-                  <ResourceGlyph type={rt} s={9} />
-                </svg>
+              {resTypes.map((rt) => RES_ICON[rt] && (
+                <img key={rt} src={RES_ICON[rt]} alt={rt} width="16" height="16" />
               ))}
               {LABEL[k]} ×{count}
             </span>
           );
         }
+        const href = SLOT_ICON[k];
         return (
           <span key={k}>
-            <svg viewBox="-16 -14 32 28" width="16" height="14" aria-hidden="true"><Marker k={k} s={9} /></svg>
+            {href ? (
+              <img src={href} alt="" width="16" height="16" />
+            ) : (
+              <svg viewBox="-14 -14 28 28" width="15" height="15" aria-hidden="true"><Marker k={k} s={9} /></svg>
+            )}
             {LABEL[k]} ×{count}
           </span>
         );
