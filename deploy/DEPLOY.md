@@ -114,3 +114,22 @@ journalctl -u leylines -f
 # Tail Caddy logs
 journalctl -u caddy -f
 ```
+
+## 7. Automatic deploys (GitHub Actions)
+
+`.github/workflows/deploy.yml` runs the tests and build on every push to `main`, then SSHes into the droplet and runs `deploy/update.sh`. It can also be run by hand from the Actions tab.
+
+Setup, once:
+
+1. Make a key pair just for deploys: `ssh-keygen -t ed25519 -N '' -C leylines-gh-actions -f leylines-deploy`
+2. On the droplet, allow that key to run the update script and nothing else:
+
+   ```bash
+   echo 'command="/opt/leylines/deploy/update.sh",restrict ssh-ed25519 AAAA... leylines-gh-actions' >> /root/.ssh/authorized_keys
+   ```
+
+3. In GitHub → repo **Settings → Secrets and variables → Actions**, add:
+   - `DEPLOY_SSH_KEY`: the whole private key file (`leylines-deploy`)
+   - `DEPLOY_HOST`: the droplet's IP
+
+To stop automatic deploys, delete that line from `authorized_keys`.
