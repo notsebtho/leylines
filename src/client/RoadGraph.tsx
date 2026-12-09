@@ -35,7 +35,7 @@ interface Props {
   onRouteAnchors?: (anchors: Map<string, Pt>) => void;
 }
 
-const COLLAPSE_ZOOM = 0.72;
+const COLLAPSE_ZOOM = 0.6;
 const LOCAL_HUB_HOPS = 3;
 const LOCAL_EXIT_HOPS = 2;
 
@@ -163,10 +163,10 @@ export function RoadGraph({
       .filter((h) => (hops.get(h) ?? 99) <= LOCAL_HUB_HOPS && layout.pos.has(h))
       .map((h) => layout.pos.get(h)!);
     if (localHubPts.length >= 2) {
-      // Ensure default zoom starts below COLLAPSE_ZOOM (0.72) so zoomed-out "Name +N" collapse is active
-      const minW = px.w / 0.54;
-      const minH = px.h / 0.54;
-      framePoints(localHubPts, 280, minW, minH);
+      // Ensure default zoom starts below COLLAPSE_ZOOM (0.60) so zoomed-out "Name +N" collapse is active
+      const minW = px.w / 0.44;
+      const minH = px.h / 0.44;
+      framePoints(localHubPts, 340, minW, minH);
     } else {
       fitAll();
     }
@@ -182,7 +182,7 @@ export function RoadGraph({
     const parentHub = layout.exitParent.get(focus.id) ?? (graph.roles.get(focus.id) === 'hub' ? focus.id : null);
     if (parentHub) setExpandedHubs((prev) => (prev.has(parentHub) ? prev : new Set(prev).add(parentHub)));
     setView((v) => {
-      const targetW = Math.min(v.w, px.w / 0.95);
+      const targetW = Math.min(v.w, px.w / 0.85);
       const targetH = (targetW / Math.max(1, px.w)) * px.h;
       return { x: p.x - targetW / 2, y: p.y - targetH / 2, w: targetW, h: targetH };
     });

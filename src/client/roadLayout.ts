@@ -24,9 +24,9 @@ export interface RoadGraph {
   adj: Map<string, Set<string>>;
 }
 
-export const HUB_SPACING = 280;
-export const MIN_HUB_DIST = 205;
-export const SPOKE_RADIUS = 72;
+export const HUB_SPACING = 380;
+export const MIN_HUB_DIST = 280;
+export const SPOKE_RADIUS = 112;
 
 export function emptyRoadLayout(): RoadLayoutState {
   return { pos: new Map(), pinned: new Set(), exitParent: new Map() };
@@ -268,7 +268,7 @@ export function updateRoadLayout(
         if (p.x < minX) minX = p.x;
         if (p.x > maxX) maxX = p.x;
       }
-      const shiftX = pos.size === 0 ? 0 : nextOffsetX - minX + 340;
+      const shiftX = pos.size === 0 ? 0 : nextOffsetX - minX + 440;
       for (const [id, p] of localPos) {
         pos.set(id, { x: p.x + shiftX, y: p.y });
         newlyPlacedHubs.add(id);
@@ -338,7 +338,7 @@ export function updateRoadLayout(
     let slot = 0;
     for (const h of unplaced) {
       if (pos.has(h)) continue;
-      pos.set(h, { x: maxX + 340 + Math.floor(slot / 3) * HUB_SPACING, y: (slot % 3 - 1) * HUB_SPACING });
+      pos.set(h, { x: maxX + 440 + Math.floor(slot / 3) * HUB_SPACING, y: (slot % 3 - 1) * HUB_SPACING });
       newlyPlacedHubs.add(h);
       slot++;
     }
@@ -373,18 +373,62 @@ export function updateRoadLayout(
     }
 
     if (unplacedExits.length === exits.length) {
-      // Fresh fan: spread all exits evenly across the widest open angular gap away from hub edges
-      const gap = widestAngularGap(occupiedAngles);
-      const margin = occupiedAngles.length > 0 ? Math.min(0.45, gap.width * 0.16) : 0;
-      const usable = Math.max(0.3, gap.width - 2 * margin);
-      const start = gap.center - usable / 2;
+      // Fresh fan: spread all exits across the widest open angular gap(s) away from hub edges
       const n = unplacedExits.length;
-      for (let i = 0; i < n; i++) {
-        const frac = n === 1 ? 0.5 : i / (n - 1);
-        // When hub has no hub-edges, distribute evenly around full 360°
-        const ang = occupiedAngles.length === 0 ? -Math.PI / 2 + (i / n) * Math.PI * 2 : start + frac * usable;
-        const r = n > 6 && i % 2 === 1 ? SPOKE_RADIUS + 14 : SPOKE_RADIUS;
-        pos.set(unplacedExits[i], { x: hp.x + Math.cos(ang) * r, y: hp.y + Math.sin(ang) * r });
+      if (occupiedAngles.length === 0) {
+        for (let i = 0; i < n; i++) {
+          const ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
+          const r = n > 5 && i % 2 === 1 ? SPOKE_RADIUS + 24 : SPOKE_RADIUS;
+          pos.set(unplacedExits[i], { x: hp.x + Math.cos(ang) * r, y: hp.y + Math.sin(ang) * r });
+        }
+      } else {
+        // Build all open angular gaps between occupied hub-edge angles so hubs with many exits can use multiple gaps if needed
+        const sorted = [...occupiedAngles].map((a) => Math.atan2(Math.sin(a), Math.cos(a))).sort((a, b) => a - b);
+        const gaps: { start: number; width: number }[] = [];
+        for (let i = 0; i < sorted.length; i++) {
+          const a = sorted[i];
+          const b = i + 1 < sorted.length ? sorted[i + 1] : sorted[0] + Math.PI * 2;
+          gaps.push({ start: a, width: b - a });
+        }
+        gaps.sort((a, b) => b.width - a.width);
+
+        // If the widest gap can comfortably fit all exits (~26 deg each + edge margins), keep them in one clean fan;
+        // otherwise distribute across the top gaps proportionally to their angular width.
+        const edgePad = 0.34;
+        const widestUsable = Math.max(0, gaps[0].width - 2 * edgePad);
+        const minSpacing = 0.44;
+        const allocations: { gap: { start: number; width: number }; count: number }[] = [];
+        if (n <= 1 || widestUsable >= (n - 1) * minSpacing || gaps.length === 1) {
+          allocations.push({ gap: gaps[0], count: n });
+        } else {
+          const usableGaps = gaps.filter((g) => g.width > edgePad * 2 + 0.15);
+          const chosen = usableGaps.length > 0 ? usableGaps : [gaps[0]];
+          const totalW = chosen.reduce((s, g) => s + Math.max(0.1, g.width - 2 * edgePad), 0);
+          let remaining = n;
+          for (let gIdx = 0; gIdx < chosen.length; gIdx++) {
+            const g = chosen[gIdx];
+            const share =
+              gIdx === chosen.length - 1
+                ? remaining
+                : Math.min(remaining, Math.max(1, Math.round((n * Math.max(0.1, g.width - 2 * edgePad)) / totalW)));
+            if (share > 0) allocations.push({ gap: g, count: share });
+            remaining -= share;
+            if (remaining <= 0) break;
+          }
+        }
+
+        let cursor = 0;
+        for (const { gap, count } of allocations) {
+          const pad = Math.min(edgePad, gap.width * 0.18);
+          const usable = Math.max(0.25, gap.width - 2 * pad);
+          const start = gap.start + pad;
+          for (let i = 0; i < count && cursor < n; i++) {
+            const frac = count === 1 ? 0.5 : i / (count - 1);
+            const ang = start + frac * usable;
+            const r = count > 4 && i % 2 === 1 ? SPOKE_RADIUS + 26 : SPOKE_RADIUS;
+            pos.set(unplacedExits[cursor++], { x: hp.x + Math.cos(ang) * r, y: hp.y + Math.sin(ang) * r });
+          }
+        }
       }
     } else {
       // Incremental exit addition: place each new exit into the current widest gap without moving existing exits
