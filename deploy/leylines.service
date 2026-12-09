@@ -1,0 +1,25 @@
+[Unit]
+Description=Leylines Roads of Avalon Mapper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=leylines
+Group=leylines
+WorkingDirectory=/opt/leylines
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/leylines.env
+ExecStart=/opt/leylines/node_modules/.bin/tsx src/server/index.ts
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/leylines
+
+[Install]
+WantedBy=multi-user.target

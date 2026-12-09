@@ -58,6 +58,10 @@ https://github.com/ao-data/ao-bin-dumps. Re-run after a game patch:
     python3 scripts/build-zones.py path/to/ao-bin-dumps/cluster/world.json data/zones.json
     python3 scripts/build-zone-details.py path/to/ao-bin-dumps/cluster data/zone-details.json
 
+## Deploy
+
+See [deploy/DEPLOY.md](deploy/DEPLOY.md) for DigitalOcean + `systemd` + Caddy (automatic HTTPS) setup.
+
 ## Not done yet
 
-- Several maps per server, install-as-app (PWA), hideout markers, deploy config.
+- Several maps per server, install-as-app (PWA), hideout markers.

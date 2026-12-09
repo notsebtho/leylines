@@ -113,8 +113,16 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 const port = Number(process.env.PORT ?? 8787);
-await app.listen({ port, host: '0.0.0.0' });
-console.log(`API on :${port} (auth: ${authCfg.authMode})`);
+const host = process.env.HOST ?? '0.0.0.0';
+await app.listen({ port, host });
+console.log(`API on http://${host}:${port} (auth: ${authCfg.authMode})`);
 if (authCfg.authMode === 'discord' && !authCfg.guildId && !authCfg.adminUserIds.length) {
   console.warn('Warning: DISCORD_GUILD_ID is not set; only users in map_access or DISCORD_ADMIN_USER_IDS will have access.');
+}
+
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, async () => {
+    await app.close();
+    process.exit(0);
+  });
 }
