@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatZoneDisplay, getZoneCodeInfo, searchZones, zoneById, type Zone } from '../shared/zones';
+import { getZoneCodeInfo, searchZones, zoneById, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import type { Pt } from './layout';
@@ -384,7 +384,6 @@ export function RoadGraph({
       const sp = toScreen(p);
       const exits = graph.exitsByHub.get(id) ?? [];
       const isCollapsed = collapsedHubs.has(id) && exits.length > 0;
-      const codeInfo = getZoneCodeInfo(z);
       const parentId = layout.exitParent.get(id);
       let preferredAngle: number | undefined;
       if (parentId && layout.pos.has(parentId)) {
@@ -395,8 +394,6 @@ export function RoadGraph({
         id,
         kind: meta.role === 'hub' ? 'hub' : 'exit',
         text: z.name,
-        code: codeInfo ? `[${codeInfo.code}]` : undefined,
-        codeTooltip: codeInfo?.tooltip,
         suffix: isCollapsed ? `+${exits.length}` : undefined,
         sx: sp.x,
         sy: sp.y,
@@ -632,11 +629,26 @@ export function RoadGraph({
             const isOnRoute = routeNodeIds.has(id);
             const city = CITY_MARKERS.get(id);
 
+            const isRoyalHub = z.type === 'TUNNEL_ROYAL';
+            const isRoyalRedHub = z.type === 'TUNNEL_ROYAL_RED';
+            const isDiamondHub = isRoyalHub || isRoyalRedHub;
+            const hubFill = isRoyalRedHub
+              ? '#ef5350'
+              : isRoyalHub
+                ? '#38bdf8'
+                : z.hideout
+                  ? '#e2c066'
+                  : isCollapsed
+                    ? '#c4d0e0'
+                    : '#d8e0ec';
+            const hubHalf = isDiamondHub ? rMap * 0.94 : rMap;
+
             return (
               <g
                 key={id}
                 data-node-id={id}
                 data-role={meta.role}
+                data-road-type={isRoyalRedHub ? 'RR' : isRoyalHub ? 'R' : undefined}
                 className={`rnode ${meta.role} ${meta.dimmed ? 'dim' : ''} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''}`}
                 transform={`translate(${p.x},${p.y})`}
                 onPointerEnter={() => { onHoverConn(null); onHoverNode(id); }}
@@ -652,11 +664,12 @@ export function RoadGraph({
                   <>
                     {(isSelected || isHighlighted || isOnRoute) && (
                       <rect
-                        x={-(rMap * 1.48)}
-                        y={-(rMap * 1.48)}
-                        width={rMap * 2.96}
-                        height={rMap * 2.96}
-                        rx={rMap * 0.55}
+                        x={-(hubHalf * 1.48)}
+                        y={-(hubHalf * 1.48)}
+                        width={hubHalf * 2.96}
+                        height={hubHalf * 2.96}
+                        rx={hubHalf * 0.45}
+                        transform={isDiamondHub ? 'rotate(45)' : undefined}
                         fill="none"
                         stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
                         strokeWidth={2}
@@ -664,12 +677,13 @@ export function RoadGraph({
                       />
                     )}
                     <rect
-                      x={-rMap}
-                      y={-rMap}
-                      width={rMap * 2}
-                      height={rMap * 2}
-                      rx={rMap * 0.35}
-                      fill={z.hideout ? '#e2c066' : isCollapsed ? '#93c5fd' : '#d8e0ec'}
+                      x={-hubHalf}
+                      y={-hubHalf}
+                      width={hubHalf * 2}
+                      height={hubHalf * 2}
+                      rx={isDiamondHub ? hubHalf * 0.24 : hubHalf * 0.35}
+                      transform={isDiamondHub ? 'rotate(45)' : undefined}
+                      fill={hubFill}
                       fillOpacity={meta.dimmed ? 0.32 : 0.96}
                       stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
                       strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
@@ -799,7 +813,7 @@ export function RoadGraph({
                     setJumpOpen(false);
                   }}
                 >
-                  <span><ZoneName zone={z} /></span>
+                  <span>{z.name}</span>
                   <small className="muted">{layout.pos.has(z.id) ? 'on map' : z.kind === 'road' ? (z.tier ? `T${z.tier}` : 'Roads') : z.color}</small>
                 </li>
               ))}
@@ -807,7 +821,7 @@ export function RoadGraph({
           )}
         </div>
         <button onClick={onCenterMe} disabled={!current && !home} title="Center on current location">◎ Me</button>
-        {home && <button onClick={onCenterHome} title={`Center on ${zoneById.get(home) ? formatZoneDisplay(zoneById.get(home)!) : 'Home'}`}>⌂ Home</button>}
+        {home && <button onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}>⌂ Home</button>}
         <button onClick={fitAll} title="Fit whole road graph">Fit</button>
       </div>
 
@@ -873,18 +887,20 @@ export function RoadGraph({
       {route && route.length > 1 && (
         <div className="route-pill">
           <span className="route-pill-dot" />
-          <span><ZoneName zone={route[0].zone} /> → <ZoneName zone={route[route.length - 1].zone} /></span>
+          <span>{route[0].zone.name} → {route[route.length - 1].zone.name}</span>
           <small className="muted">{route.length - 1} jumps</small>
           {onClearRoute && <button onClick={onClearRoute} title="Clear active route" aria-label="Clear route">✕</button>}
         </div>
       )}
 
-      {/* Small legend: blue = 7-man, yellow = 20-man, <2h fade, hub vs exit shapes */}
+      {/* Small legend: blue = 7-man, yellow = 20-man, <2h fade, hub vs R/RR diamonds vs exit shapes */}
       <div className="legend">
         <span><i className="lg s7" />7-man</span>
         <span><i className="lg s20" />20-man</span>
         <span><i className="lg warn-lg" />&lt;2h</span>
         <span><i className="sq hub-sq" />Hub</span>
+        <span title="R - Royal"><i className="dia r-dia" />R</span>
+        <span title="RR - Royal Red"><i className="dia rr-dia" />RR</span>
         <span><i className="dot exit-dot" />Exit</span>
       </div>
     </div>

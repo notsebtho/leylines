@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatZoneDisplay, type Zone } from '../shared/zones';
+import type { Zone } from '../shared/zones';
 import { DEFAULT_SIZE, SIZES, formatMinutes, parseLine, type PortalSize } from '../shared/parse';
 import { api } from './api';
 import { ZonePicker } from './ZonePicker';
@@ -29,7 +29,7 @@ function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
     setBusy(true);
     try {
       const r = await api.add({ from: src.id, to: to.id, size, minutesLeft: minutes, seenMinutesAgo: seenAgo });
-      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${formatZoneDisplay(src)} → ${formatZoneDisplay(to)}, ${formatMinutes(minutes)}, size ${size}` });
+      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, size ${size}` });
       setFrom(to);
       return true;
     } catch (e) {
@@ -145,7 +145,7 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
           {p.minutes !== null && <span>{formatMinutes(p.minutes)}</span>}
           <span>size {p.size}</span>
           {p.toOptions.length > 1 && (
-            <div className="alts">also: {p.toOptions.slice(1, 4).map((z) => formatZoneDisplay(z)).join(', ')}</div>
+            <div className="alts">also: {p.toOptions.slice(1, 4).map((z) => z.name).join(', ')}</div>
           )}
           {p.error && <div className="err">{p.error}</div>}
         </div>

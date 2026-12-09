@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useId, useMemo, useState } from 'react';
-import { formatZoneDisplay, searchZones, type Zone } from '../shared/zones';
+import { searchZones, type Zone } from '../shared/zones';
 import { ZoneBadge } from './ZoneBadge';
 
 interface Props {
@@ -15,21 +15,20 @@ export const ZonePicker = forwardRef<HTMLInputElement, Props>(function ZonePicke
   { label, value, onChange, placeholder, onPicked },
   ref,
 ) {
-  const displayValue = formatZoneDisplay(value);
-  const [text, setText] = useState(displayValue);
+  const [text, setText] = useState(value?.name ?? '');
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const id = useId();
-  useEffect(() => setText(formatZoneDisplay(value)), [value]);
+  useEffect(() => setText(value?.name ?? ''), [value]);
   const options = useMemo(
-    () => (open && text && text !== displayValue ? searchZones(text, { limit: 6 }) : []),
-    [text, open, displayValue],
+    () => (open && text && text !== value?.name ? searchZones(text, { limit: 6 }) : []),
+    [text, open, value],
   );
   useEffect(() => setHi(0), [text]);
 
   const pick = (z: Zone) => {
     onChange(z);
-    setText(formatZoneDisplay(z));
+    setText(z.name);
     setOpen(false);
     onPicked?.();
   };

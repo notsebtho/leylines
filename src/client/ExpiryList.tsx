@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
-import { formatZoneDisplay, zoneById, type Zone } from '../shared/zones';
+import { zoneById, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
 import { formatExactRemaining, WARN_MINUTES } from './edgeStyle';
-import { ZoneName } from './ZoneName';
 
 interface Props {
   conns: Connection[];
@@ -58,8 +57,8 @@ export function ExpiryList({ conns, now, hoveredConnId, onHoverConn, onPickConn 
                   }}
                 >
                   <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
-                  <span className="expiry-names" title={`${a ? formatZoneDisplay(a) : c.from} → ${b ? formatZoneDisplay(b) : c.to}`}>
-                    {a ? <ZoneName zone={a} /> : c.from} → {b ? <ZoneName zone={b} /> : c.to}
+                  <span className="expiry-names" title={`${a?.name ?? c.from} → ${b?.name ?? c.to}`}>
+                    {a?.name ?? c.from} → {b?.name ?? c.to}
                   </span>
                   <b className={isWarn ? 'warn-time' : isGhost ? 'muted' : ''}>
                     {formatExactRemaining(left)}

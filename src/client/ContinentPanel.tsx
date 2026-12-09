@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatZoneDisplay, zoneById, zones, type Zone } from '../shared/zones';
+import { zoneById, zones, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import { computeReachableFromHome } from '../shared/reachability';
@@ -425,7 +425,7 @@ export function ContinentPanel({
       {/* Hint when home isn't connected to any mapped road */}
       {!reach.homeConnected && (
         <div className="continent-hint" role="status">
-          Home ({zoneById.get(reach.homeId) ? formatZoneDisplay(zoneById.get(reach.homeId)!) : reach.homeId}) isn&apos;t connected to any mapped road
+          Home ({zoneById.get(reach.homeId)?.name ?? reach.homeId}) isn&apos;t connected to any mapped road
         </div>
       )}
 
