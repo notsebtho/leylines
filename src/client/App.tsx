@@ -161,6 +161,16 @@ export function App() {
     return out;
   }, [showContinent, activeRoute, anchorsA, anchorsB]);
 
+  // Active portals (live) vs visible portals (including 5-min recently expired ghost window)
+  const visibleConns = useMemo(
+    () => conns.filter((c) => c.expiresAt > now - GHOST_MINUTES * 60_000),
+    [conns, now],
+  );
+  const live = useMemo(
+    () => visibleConns.filter((c) => c.expiresAt > now),
+    [visibleConns, now],
+  );
+
   if (!auth) {
     return (
       <div className="auth-screen">
@@ -211,15 +221,6 @@ export function App() {
     );
   }
 
-  // Active portals (live) vs visible portals (including 5-min recently expired ghost window)
-  const visibleConns = useMemo(
-    () => conns.filter((c) => c.expiresAt > now - GHOST_MINUTES * 60_000),
-    [conns, now],
-  );
-  const live = useMemo(
-    () => visibleConns.filter((c) => c.expiresAt > now),
-    [visibleConns, now],
-  );
   const here = from ? live.filter((c) => c.from === from.id || c.to === from.id) : [];
   const homeZone = home ? zoneById.get(home) ?? null : null;
   const tabs: Tab[] = [
