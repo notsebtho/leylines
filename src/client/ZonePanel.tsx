@@ -1,14 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
 import { formatMinutes } from '../shared/parse';
 import type { Connection } from '../shared/types';
 import { ZoneBadge } from './ZoneBadge';
 import { ZoneName } from './ZoneName';
+import {
+  affineToSvg,
+  applyAffine,
+  COMPASS_CORNERS,
+  DIAMOND_POINTS,
+  ZONE_VIEW_HALF,
+  zoneToViewMatrix,
+} from './zoneMapTransform';
 
 type SlotKind = 'portal' | 'hideout' | 'camp_solo' | 'camp_group' | 'boss' | 'dungeon_solo' | 'dungeon_group' | 'dungeon_raid' | 'resource' | 'mists';
+interface Slot {
+  k: SlotKind;
+  x: number;
+  y: number;
+  res?: string[];
+}
 interface Details {
   bounds: [number, number, number, number];
-  slots: { k: SlotKind; x: number; y: number; res?: string[] }[];
+  slots: Slot[];
   resources: { name: string; tiers: string }[];
   mobs: { name: string; tiers: string }[];
 }
@@ -53,11 +67,16 @@ const RES_ICON: Record<string, string> = {
   hide: '/icons/res-hide.webp',
 };
 
-function Marker({ k, res, s }: { k: SlotKind; res?: string[]; s: number }) {
+function slotTooltip(sl: Slot): string {
+  return `${LABEL[sl.k]}${sl.res && sl.res.length ? `: ${sl.res.join(', ')}` : ''}`;
+}
+
+function Marker({ k, res, s, active }: { k: SlotKind; res?: string[]; s: number; active?: boolean }) {
   if (k === 'portal') {
     return (
       <g>
-        <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.55} />
+        {active && <circle r={s * 1.35} fill="none" stroke="#ffffff" strokeWidth={s * 0.22} />}
+        <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.6} />
         <circle r={s * 0.82} fill="none" stroke="#e8a33d" strokeWidth={s * 0.34} />
       </g>
     );
@@ -65,7 +84,8 @@ function Marker({ k, res, s }: { k: SlotKind; res?: string[]; s: number }) {
   if (k === 'mists') {
     return (
       <g>
-        <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.55} />
+        {active && <circle r={s * 1.35} fill="none" stroke="#ffffff" strokeWidth={s * 0.22} />}
+        <circle r={s * 0.9} fill="#0d0f14" fillOpacity={0.6} />
         <circle r={s * 0.82} fill="none" stroke="#6fd0d8" strokeWidth={s * 0.34} />
       </g>
     );
@@ -77,7 +97,8 @@ function Marker({ k, res, s }: { k: SlotKind; res?: string[]; s: number }) {
       const sz = s * 2.1;
       return (
         <g>
-          <circle r={s * 1.1} fill="#0d0f14" fillOpacity={0.72} />
+          {active && <circle r={s * 1.4} fill="none" stroke="#ffffff" strokeWidth={s * 0.2} />}
+          <circle r={s * 1.1} fill="#0d0f14" fillOpacity={0.74} />
           <image href={href} x={-sz / 2} y={-sz / 2} width={sz} height={sz} />
         </g>
       );
@@ -92,9 +113,9 @@ function Marker({ k, res, s }: { k: SlotKind; res?: string[]; s: number }) {
           height={s * 2.04}
           rx={s * 1.02}
           fill="#0d0f14"
-          fillOpacity={0.78}
-          stroke="#363d4a"
-          strokeWidth={s * 0.12}
+          fillOpacity={0.8}
+          stroke={active ? '#ffffff' : '#363d4a'}
+          strokeWidth={active ? s * 0.2 : s * 0.12}
         />
         <image href={RES_ICON[list[0]]} x={-s * 0.78 - sz / 2} y={-sz / 2} width={sz} height={sz} />
         <image href={RES_ICON[list[1]]} x={s * 0.78 - sz / 2} y={-sz / 2} width={sz} height={sz} />
@@ -108,41 +129,59 @@ function Marker({ k, res, s }: { k: SlotKind; res?: string[]; s: number }) {
   const sz = s * scale;
   return (
     <g>
-      <circle r={sz * 0.46} fill="#0d0f14" fillOpacity={0.62} />
+      {active && <circle r={sz * 0.56} fill="none" stroke="#ffffff" strokeWidth={s * 0.2} />}
+      <circle r={sz * 0.46} fill="#0d0f14" fillOpacity={0.64} />
       <image href={href} x={-sz / 2} y={-sz / 2} width={sz} height={sz} />
     </g>
   );
 }
 
-function ZoneKey({ d }: { d: Details }) {
-  const present = KEY_ORDER.filter((k) => d.slots.some((sl) => sl.k === k));
+interface KeyItem {
+  k: SlotKind;
+  count: number;
+  resTypes: string[];
+}
+
+function buildKeyItems(d: Details): KeyItem[] {
   const resTypes = [...new Set(d.slots.flatMap((sl) => (sl.k === 'resource' && sl.res ? sl.res : [])))];
+  return KEY_ORDER
+    .filter((k) => d.slots.some((sl) => sl.k === k))
+    .map((k) => ({
+      k,
+      count: d.slots.filter((x) => x.k === k).length,
+      resTypes: k === 'resource' ? resTypes : [],
+    }));
+}
+
+function KeyItemBadge({ item, compact }: { item: KeyItem; compact?: boolean }) {
+  const title = `${LABEL[item.k]} ×${item.count}`;
+  if (item.k === 'resource' && item.resTypes.length > 0) {
+    return (
+      <span title={title}>
+        {item.resTypes.slice(0, compact ? 2 : 4).map((rt) => RES_ICON[rt] && (
+          <img key={rt} src={RES_ICON[rt]} alt={rt} width="15" height="15" />
+        ))}
+        {compact ? `×${item.count}` : `${LABEL[item.k]} ×${item.count}`}
+      </span>
+    );
+  }
+  const href = SLOT_ICON[item.k];
+  return (
+    <span title={title}>
+      {href ? (
+        <img src={href} alt="" width="15" height="15" />
+      ) : (
+        <svg viewBox="-14 -14 28 28" width="14" height="14" aria-hidden="true"><Marker k={item.k} s={9} /></svg>
+      )}
+      {compact ? `×${item.count}` : `${LABEL[item.k]} ×${item.count}`}
+    </span>
+  );
+}
+
+function ZoneKey({ items }: { items: KeyItem[] }) {
   return (
     <div className="zone-key">
-      {present.map((k) => {
-        const count = d.slots.filter((x) => x.k === k).length;
-        if (k === 'resource' && resTypes.length > 0) {
-          return (
-            <span key={k}>
-              {resTypes.map((rt) => RES_ICON[rt] && (
-                <img key={rt} src={RES_ICON[rt]} alt={rt} width="16" height="16" />
-              ))}
-              {LABEL[k]} ×{count}
-            </span>
-          );
-        }
-        const href = SLOT_ICON[k];
-        return (
-          <span key={k}>
-            {href ? (
-              <img src={href} alt="" width="16" height="16" />
-            ) : (
-              <svg viewBox="-14 -14 28 28" width="15" height="15" aria-hidden="true"><Marker k={k} s={9} /></svg>
-            )}
-            {LABEL[k]} ×{count}
-          </span>
-        );
-      })}
+      {items.map((item) => <KeyItemBadge key={item.k} item={item} />)}
     </div>
   );
 }
@@ -151,26 +190,144 @@ function ZoneKey({ d }: { d: Details }) {
 const IMAGE_BASE: string = (import.meta.env.VITE_ZONE_IMAGE_BASE ?? '/zones').replace(/\/$/, '');
 
 function ZonePicture({ id, d }: { id: string; d: Details }) {
-  const [x0, y0, x1, y1] = d.bounds;
-  const s = Math.max(x1 - x0, y1 - y0) / 26;
+  const [flatView, setFlatView] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const clipId = useId();
+
+  const [x0, y0, x1, y1] = d.bounds;
+  const w = x1 - x0;
+  const h = y1 - y0;
+
+  // Single shared matrix transforming both the base image and all overlay marker positions
+  const matrix = useMemo(() => zoneToViewMatrix(d.bounds, flatView), [d.bounds, flatView]);
+  const matrixSvg = useMemo(() => affineToSvg(matrix), [matrix]);
+  const keyItems = useMemo(() => buildKeyItems(d), [d]);
+  const markerScale = flatView ? 38 : 35;
+
+  const activeIdx = hoveredIdx ?? selectedIdx;
+  const activeSlot = activeIdx !== null ? d.slots[activeIdx] ?? null : null;
+
+  // Split compact corner legend across bottom-left and bottom-right free triangles in diamond mode
+  const split = Math.ceil(keyItems.length / 2);
+  const blItems = keyItems.slice(0, split);
+  const brItems = keyItems.slice(split);
+
   return (
     <>
-      <div className="zone-pic">
-        {IMAGE_BASE && !failed && (
-          <img src={`${IMAGE_BASE}/${id}.webp`} alt="Zone map" onError={() => setFailed(true)} />
-        )}
-        {/* same coordinates as the picture: the zone's minimap bounds */}
-        <svg viewBox={`${x0} ${y0} ${x1 - x0} ${y1 - y0}`} preserveAspectRatio="none">
-          {d.slots.map((sl, i) => (
-            <g key={i} transform={`translate(${sl.x},${sl.y})`}>
-              <title>{LABEL[sl.k]}{sl.res ? `: ${sl.res.join(', ')}` : ''}</title>
-              <Marker k={sl.k} res={sl.res} s={s} />
+      <div className={`zone-pic ${flatView ? 'flat' : 'diamond'}`}>
+        <svg
+          className="zone-pic-svg"
+          viewBox={`${-ZONE_VIEW_HALF} ${-ZONE_VIEW_HALF} ${ZONE_VIEW_HALF * 2} ${ZONE_VIEW_HALF * 2}`}
+          onClick={() => setSelectedIdx(null)}
+        >
+          {!flatView && (
+            <defs>
+              <clipPath id={clipId}>
+                <polygon points={DIAMOND_POINTS} />
+              </clipPath>
+            </defs>
+          )}
+
+          {/* Base zone image takes the full orientation matrix (clipped cleanly to the diamond) */}
+          {IMAGE_BASE && !failed && (
+            <g clipPath={flatView ? undefined : `url(#${clipId})`}>
+              <image
+                href={`${IMAGE_BASE}/${id}.webp`}
+                x={x0}
+                y={y0}
+                width={w}
+                height={h}
+                preserveAspectRatio="none"
+                transform={matrixSvg}
+                onError={() => setFailed(true)}
+              />
             </g>
+          )}
+
+          {!flatView && (
+            <polygon className="diamond-frame" points={DIAMOND_POINTS} />
+          )}
+
+          {/* Compass labels at the four corners of the diamond (matching in-game N/E/S/W) */}
+          {!flatView && COMPASS_CORNERS.map((c) => (
+            <text
+              key={c.label}
+              x={c.x}
+              y={c.y}
+              className="compass-label"
+              textAnchor="middle"
+              dominantBaseline="central"
+            >
+              {c.label}
+            </text>
           ))}
+
+          {/* Markers placed at transformed positions, rendered upright and unmirrored */}
+          <g className="zone-markers">
+            {d.slots.map((sl, i) => {
+              const pt = applyAffine(matrix, sl.x, sl.y);
+              const tip = slotTooltip(sl);
+              const isActive = activeIdx === i;
+              return (
+                <g
+                  key={i}
+                  className={`zone-marker ${isActive ? 'active' : ''}`}
+                  data-slot-kind={sl.k}
+                  data-slot-index={i}
+                  transform={`translate(${pt.x},${pt.y})`}
+                  onPointerEnter={() => setHoveredIdx(i)}
+                  onPointerLeave={() => setHoveredIdx((cur) => (cur === i ? null : cur))}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedIdx((cur) => (cur === i ? null : i));
+                  }}
+                >
+                  <title>{tip}</title>
+                  <circle className="hit" r={markerScale * 1.45} />
+                  <Marker k={sl.k} res={sl.res} s={markerScale} active={isActive} />
+                </g>
+              );
+            })}
+          </g>
         </svg>
+
+        {/* Top-right free corner: optional Flat view toggle (default OFF) */}
+        <button
+          type="button"
+          className={`zone-view-toggle ${flatView ? 'on' : ''}`}
+          aria-pressed={flatView}
+          onClick={() => setFlatView((v) => !v)}
+          title={flatView ? 'Switch back to in-game diamond view' : 'Show top-down flat view'}
+        >
+          Flat view
+        </button>
+
+        {/* Top-left free corner: upright readout for hovered or clicked marker */}
+        {activeSlot && (
+          <div className="zone-marker-tip" role="status">
+            {slotTooltip(activeSlot)}
+          </div>
+        )}
+
+        {/* Bottom-left & bottom-right free corner space: compact legend in diamond view */}
+        {!flatView && keyItems.length > 0 && (
+          <>
+            <div className="zone-corner-key bl">
+              {blItems.map((item) => <KeyItemBadge key={item.k} item={item} compact />)}
+            </div>
+            {brItems.length > 0 && (
+              <div className="zone-corner-key br">
+                {brItems.map((item) => <KeyItemBadge key={item.k} item={item} compact />)}
+              </div>
+            )}
+          </>
+        )}
       </div>
-      <ZoneKey d={d} />
+
+      {/* Full legend row below when in top-down flat view (no free corners) */}
+      {flatView && <ZoneKey items={keyItems} />}
     </>
   );
 }

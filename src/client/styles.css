@@ -13,7 +13,7 @@ button, input, select { font: inherit; color: inherit; }
 .ok { color: var(--ok); } .err { color: var(--err); } .warn { color: var(--warn); }
 .cap { text-transform: capitalize; }
 
-.app { display: grid; grid-template-columns: 320px 1fr; height: 100dvh; }
+.app { display: grid; grid-template-columns: 344px 1fr; height: 100dvh; }
 .panel { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 14px 16px 24px; }
 .panel header { display: flex; align-items: baseline; justify-content: space-between; }
 h1 { font-size: 20px; margin: 0 0 10px; letter-spacing: .02em; }
@@ -260,9 +260,46 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .kv b { font-weight: 500; font-variant-numeric: tabular-nums; }
 .zone-panel section h3 { margin: 6px 0; }
 .ghost.wide { padding: 10px; font-size: 13px; }
-.zone-pic { width: 100%; aspect-ratio: 1; background: #1c2028; border-radius: 6px; overflow: hidden; position: relative; }
-.zone-pic img { width: 100%; height: 100%; display: block; object-fit: cover; }
-.zone-pic svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.zone-pic { width: 100%; aspect-ratio: 1; background: #14171e; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; position: relative; }
+.zone-pic-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.diamond-frame { fill: none; stroke: #3a4252; stroke-width: 5; pointer-events: none; }
+.compass-label {
+  fill: #e5c678;
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  paint-order: stroke;
+  stroke: #0e1015;
+  stroke-width: 14px;
+  stroke-linejoin: round;
+  pointer-events: none;
+  user-select: none;
+}
+.zone-marker { cursor: pointer; }
+.zone-marker .hit { fill: transparent; stroke: none; }
+.zone-view-toggle {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  background: #181b21dc; border: 1px solid var(--line); border-radius: 4px;
+  padding: 2px 7px; font-size: 11px; color: var(--muted); cursor: pointer;
+}
+.zone-view-toggle:hover { color: var(--text); border-color: var(--accent); }
+.zone-view-toggle.on { color: var(--accent); border-color: var(--accent); }
+.zone-marker-tip {
+  position: absolute; top: 6px; left: 6px; z-index: 2; max-width: 44%;
+  background: #14171df0; border: 1px solid #353c48; border-radius: 4px;
+  padding: 2px 6px; font-size: 11px; color: var(--text); pointer-events: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.zone-corner-key {
+  position: absolute; bottom: 6px; z-index: 2; display: flex; flex-direction: column; gap: 3px;
+  font-size: 11px; color: var(--muted); pointer-events: auto;
+}
+.zone-corner-key.bl { left: 6px; align-items: flex-start; }
+.zone-corner-key.br { right: 6px; align-items: flex-end; }
+.zone-corner-key span {
+  display: inline-flex; align-items: center; gap: 3px;
+  background: #14171dd8; border: 1px solid #282d3699; border-radius: 4px; padding: 1px 5px;
+}
 
 /* Discord auth & profile */
 .auth-screen { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
