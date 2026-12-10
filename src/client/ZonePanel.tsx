@@ -337,14 +337,12 @@ interface Props {
   conns: Connection[];
   now: number;
   isHome: boolean;
-  canEdit: boolean;
-  onFrom: () => void;
   onRouteTo: () => void;
   onSetHome: () => void;
   onPick: (z: Zone) => void;
 }
 
-export function ZonePanel({ zone, conns, now, isHome, canEdit, onFrom, onRouteTo, onSetHome, onPick }: Props) {
+export function ZonePanel({ zone, conns, now, isHome, onRouteTo, onSetHome, onPick }: Props) {
   const [d, setD] = useState<Details | null>(null);
   useEffect(() => {
     setD(null);
@@ -362,10 +360,7 @@ export function ZonePanel({ zone, conns, now, isHome, canEdit, onFrom, onRouteTo
         <h2><span><ZoneName zone={zone} /></span>{isHome && <span className="home-tag">Home</span>}</h2>
         <p className="muted cap">{label}</p>
       </div>
-      <div className="row">
-        {canEdit && <button className="primary" onClick={onFrom}>I'm here: map from it</button>}
-        <button className={canEdit ? 'secondary' : 'primary'} onClick={onRouteTo}>Route here</button>
-      </div>
+      <button className="primary" onClick={onRouteTo}>Route here</button>
 
       {zone.kind === 'road' && (d ? (
         <>

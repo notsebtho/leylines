@@ -19,7 +19,7 @@ const RESULT_TEXT = {
   corrected: 'Updated',
 };
 
-/** Shared save + chain: after saving, the destination becomes the next From. */
+/** Shared save: keep From on the zone you mapped from so multiple portals from the same map can be entered back-to-back. */
 function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,7 +30,7 @@ function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
     try {
       const r = await api.add({ from: src.id, to: to.id, size, minutesLeft: minutes, seenMinutesAgo: seenAgo });
       setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, size ${size}` });
-      setFrom(to);
+      setFrom(src);
       return true;
     } catch (e) {
       setStatus({ ok: false, text: (e as Error).message });

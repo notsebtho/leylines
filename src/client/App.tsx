@@ -81,8 +81,12 @@ export function App() {
 
   const setFrom = (z: Zone | null) => { setFromState(z); store.set('rm.from', z?.id ?? ''); };
   const center = (id: string) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }));
-  const openZone = (z: Zone) => { setSelected(z); setTab('zone'); };
-  const jumpToZone = (z: Zone) => { setSelected(z); center(z.id); };
+  const selectNode = (z: Zone) => {
+    setSelected(z);
+    if (canEdit) setFrom(z);
+    if (tab !== 'add' && tab !== 'zone') setTab('zone');
+  };
+  const jumpToZone = (z: Zone) => { setSelected(z); if (canEdit) setFrom(z); center(z.id); };
   const saveHome = (id: string | null) => {
     const next = id && zoneById.has(id) ? id : null;
     setHome(next);
@@ -299,7 +303,7 @@ export function App() {
                           onMouseEnter={() => setHoveredConnId(c.id)}
                           onMouseLeave={() => setHoveredConnId(null)}
                         >
-                          <button className="link" onClick={() => { setFrom(other); center(other.id); }} title="Go there">
+                          <button className="link" onClick={() => { setSelected(other); setFrom(other); center(other.id); }} title="Go there">
                             <ZoneBadge zone={other} compact />
                           </button>
                           <small>{formatMinutes((c.expiresAt - now) / 60_000)} · {c.size} · {c.createdBy}</small>
@@ -331,11 +335,9 @@ export function App() {
         {activeTab === 'zone' && selected && (
           <ZonePanel
             zone={selected} conns={live} now={now} isHome={selected.id === effectiveHome}
-            canEdit={canEdit}
-            onFrom={() => { setFrom(selected); setTab('add'); }}
             onRouteTo={() => { setRouteTo((r) => ({ zone: selected, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
             onSetHome={() => saveHome(selected.id)}
-            onPick={(z) => { openZone(z); center(z.id); }}
+            onPick={(z) => { selectNode(z); center(z.id); }}
           />
         )}
         {activeTab === 'stats' && <Stats />}
@@ -427,7 +429,7 @@ export function App() {
             hoveredConnId={hoveredConnId}
             onHoverNode={setHoveredNodeId}
             onHoverConn={setHoveredConnId}
-            onSelectZone={openZone}
+            onSelectZone={selectNode}
             onJumpToZone={jumpToZone}
             onClearRoute={() => { setRoute(null); setTakenRoute(null); }}
             onRouteAnchors={onAnchorsA}
@@ -474,7 +476,7 @@ export function App() {
             hoveredConnId={hoveredConnId}
             onHoverNode={setHoveredNodeId}
             onSelectZone={(z) => {
-              openZone(z);
+              selectNode(z);
               center(z.id);
             }}
             onRouteAnchors={onAnchorsB}
