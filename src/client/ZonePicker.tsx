@@ -10,7 +10,7 @@ interface Props {
   onPicked?: () => void;
 }
 
-/** Type a few letters or a Roads code (e.g. "RR-225", "225"), pick from the list. Arrow keys + Enter, or tap. */
+/** Type a few letters, pick from the list. Arrow keys + Enter, or tap. */
 export const ZonePicker = forwardRef<HTMLInputElement, Props>(function ZonePicker(
   { label, value, onChange, placeholder, onPicked },
   ref,

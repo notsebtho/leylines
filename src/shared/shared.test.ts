@@ -48,24 +48,16 @@ describe('zone search & resolution', () => {
     expect(zones.filter((z) => z.kind === 'road').every((z) => Boolean(z.code))).toBe(true);
     expect(zones.filter((z) => z.kind === 'world').every((z) => z.code === undefined)).toBe(true);
   });
-  it('searches Roads zones by Portaler code, compact code, or numeric suffix', () => {
-    expect(searchZones('HD-183')[0].id).toBe('TNL-183');
-    expect(searchZones('hd183')[0].id).toBe('TNL-183');
-    expect(searchZones('183')[0].id).toBe('TNL-183');
-    expect(searchZones('RR-225')[0].id).toBe('TNL-225');
-    expect(searchZones('rr225')[0].id).toBe('TNL-225');
-    expect(searchZones('225')[0].id).toBe('TNL-225');
-    expect(searchZones('R-013')[0].id).toBe('TNL-013');
-    expect(searchZones('013')[0].id).toBe('TNL-013');
+  it('does not match Roads zones by code strings like RR-225 or HD-183', () => {
+    expect(searchZones('RR-225')).toEqual([]);
+    expect(searchZones('HD-183')).toEqual([]);
+    expect('error' in resolveZone('RR-225')).toBe(true);
+    expect('error' in resolveZone('HD-183')).toBe(true);
   });
-  it('resolves pasted Portaler "Name [CODE]", bare codes, IDs, names, or minor OCR typos', () => {
+  it('resolves zones by ID, exact name, prefix, or minor OCR typo', () => {
     expect(resolveZone(road.id)).toEqual({ zone: road });
     expect(resolveZone(road.id.toLowerCase())).toEqual({ zone: road });
     expect(resolveZone(road.name)).toEqual({ zone: road });
-    expect(resolveZone('Hetitos-Iuaerom [RR-225]')).toMatchObject({ zone: { id: 'TNL-225', name: 'Hetitos-Iuaerom', code: 'RR-225' } });
-    expect(resolveZone('RR-225')).toMatchObject({ zone: { id: 'TNL-225' } });
-    expect(resolveZone('rr225')).toMatchObject({ zone: { id: 'TNL-225' } });
-    expect(resolveZone('Sectun-Qinsom [HD-183]')).toMatchObject({ zone: { id: 'TNL-183' } });
     expect(resolveZone('Thetford')).toMatchObject({ zone: { name: 'Thetford' } });
     // 1-char typo in a long Roads zone name
     const typo = road.name.slice(0, -1) + (road.name.endsWith('z') ? 'a' : 'z');
@@ -75,24 +67,6 @@ describe('zone search & resolution', () => {
 });
 
 describe('parseLine', () => {
-  it('accepts Portaler "Name [CODE]", bare codes, and numeric suffixes in one-line entry', () => {
-    const p1 = parseLine('Hetitos-Iuaerom [RR-225] 4:12 20');
-    expect(p1.error).toBeUndefined();
-    expect(p1.to?.id).toBe('TNL-225');
-    expect(p1).toMatchObject({ minutes: 252, size: 20 });
-
-    const p2 = parseLine('Sectun-Qinsom [HD-183] > RR-225 3:30');
-    expect(p2.error).toBeUndefined();
-    expect(p2.from?.id).toBe('TNL-183');
-    expect(p2.to?.id).toBe('TNL-225');
-    expect(p2).toMatchObject({ minutes: 210, size: 7 });
-
-    // Numeric suffix like "225" must not be misread as 2h25 when an explicit time follows
-    const p3 = parseLine('225 4:12');
-    expect(p3.error).toBeUndefined();
-    expect(p3.to?.id).toBe('TNL-225');
-    expect(p3.minutes).toBe(252);
-  });
   it('defaults size to 7', () => {
     const p = parseLine(`${words} 4:12`);
     expect(p).toMatchObject({ minutes: 252, size: 7 });

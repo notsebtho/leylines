@@ -86,7 +86,7 @@ function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
   return (
     <form className="entry" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <ZonePicker label="From" value={from} onChange={setFrom} placeholder="Where you are" onPicked={() => toRef.current?.focus()} />
-      <ZonePicker ref={toRef} label="To" value={to} onChange={setTo} placeholder="Zone name or code (e.g. RR-225)" onPicked={() => hRef.current?.focus()} />
+      <ZonePicker ref={toRef} label="To" value={to} onChange={setTo} placeholder="Type 2–3 letters" onPicked={() => hRef.current?.focus()} />
       <div className="row">
         <label className="field"><span>Hours</span>
           <input ref={hRef} inputMode="numeric" value={h} maxLength={2} onChange={(e) => setH(e.target.value.replace(/\D/g, ''))} placeholder="4" />
@@ -136,7 +136,7 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
           className="mono"
           value={line}
           onChange={(e) => setLine(e.target.value)}
-          placeholder="qii nus 4:12 or RR-225 4:12"
+          placeholder="qii nus 4:12"
         />
       </label>
       {line && (
