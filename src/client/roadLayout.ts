@@ -599,9 +599,13 @@ export function updateRoadLayout(
     }
   }
 
+  // A bridge (a world zone linked to 2+ Roads zones) joins those Roads groups, so it's laid out like a hub.
+  // Leaving bridges out used to split the groups into separate islands joined by one map-wide line.
+  const layoutNodes = [...graph.hubs, ...graph.bridges];
+  const layoutEdges = [...graph.hubEdges, ...graph.bridgeEdges];
   const hubAdj = new Map<string, string[]>();
-  for (const h of graph.hubs) hubAdj.set(h, []);
-  for (const c of graph.hubEdges) {
+  for (const h of layoutNodes) hubAdj.set(h, []);
+  for (const c of layoutEdges) {
     hubAdj.get(c.from)?.push(c.to);
     hubAdj.get(c.to)?.push(c.from);
   }
@@ -615,7 +619,7 @@ export function updateRoadLayout(
 
   if (isInitial && graph.hubs.length > 0) {
     pos.clear();
-    const comps = hubComponents(graph.hubs, hubAdj, preferredRoot);
+    const comps = hubComponents(layoutNodes, hubAdj, preferredRoot);
     // Pack disconnected components in disjoint 2D shelf boxes (exact fan+label bounds -> zero inter-component crossings)
     const compGapX = 210;
     const compGapY = 175;
@@ -627,7 +631,7 @@ export function updateRoadLayout(
 
     for (let ci = 0; ci < comps.length; ci++) {
       const comp = comps[ci];
-      const localPos = layoutFreshHubComponent(comp, hubAdj, graph.hubEdges, graph.exitsByHub, preferredRoot);
+      const localPos = layoutFreshHubComponent(comp, hubAdj, layoutEdges, graph.exitsByHub, preferredRoot);
       const b = measureComponentBoundsWithFans(comp, localPos, graph);
       const boxW = b.maxX - b.minX;
       const boxH = b.maxY - b.minY;
@@ -655,7 +659,7 @@ export function updateRoadLayout(
     }
   } else {
     // Incremental placement for newly added hubs (existing hubs NEVER move!)
-    const unplaced = graph.hubs.filter((h) => !pos.has(h));
+    const unplaced = layoutNodes.filter((h) => !pos.has(h));
 
     // 1. Place hubs connected to already-placed hubs in BFS order with footprint-aware clearance
     let progress = true;
@@ -670,14 +674,14 @@ export function updateRoadLayout(
         const pp = pos.get(parent)!;
         const baseStep = adjacentHubEdgeLength(parent, h, graph.exitsByHub, hubAdj);
         const myFootprint = hubFanFootprint(graph.exitsByHub.get(h)?.length ?? 0, hubAdj.get(h)?.length ?? 0);
-        const existingHubs = graph.hubs
+        const existingHubs = layoutNodes
           .filter((x) => pos.has(x))
           .map((x) => ({
             id: x,
             p: pos.get(x)!,
             fp: hubFanFootprint(graph.exitsByHub.get(x)?.length ?? 0, hubAdj.get(x)?.length ?? 0),
           }));
-        const existingEdgePts = graph.hubEdges
+        const existingEdgePts = layoutEdges
           .filter((e) => pos.has(e.from) && pos.has(e.to))
           .map((e) => [pos.get(e.from)!, pos.get(e.to)!] as const);
 
@@ -730,7 +734,7 @@ export function updateRoadLayout(
       let nextRightX = maxExistingX + SPOKE_BASE_RADIUS + LABEL_FOOTPRINT_PAD;
       const newComps = hubComponents(remaining, hubAdj, preferredRoot);
       for (const comp of newComps) {
-        const localPos = layoutFreshHubComponent(comp, hubAdj, graph.hubEdges, graph.exitsByHub, preferredRoot);
+        const localPos = layoutFreshHubComponent(comp, hubAdj, layoutEdges, graph.exitsByHub, preferredRoot);
         const b = measureComponentBoundsWithFans(comp, localPos, graph);
         const shiftX = pos.size === 0 ? 0 : nextRightX - b.minX + 180;
         for (const [id, p] of localPos) pos.set(id, { x: p.x + shiftX, y: p.y });

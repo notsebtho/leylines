@@ -327,3 +327,27 @@ describe('stable full re-layout', () => {
     });
   });
 });
+
+describe('world zone bridges', () => {
+  it('keeps two Roads groups linked through one world zone together, without a map-wide line', () => {
+    // Group A (with home) and a small group B only meet at Carns Hill (3217). Several bigger unrelated groups
+    // used to get packed between them, so the two lines through Carns Hill crossed the whole map.
+    const a = roads.slice(40, 45).map((z) => z.id);
+    const b = roads.slice(60, 62).map((z) => z.id);
+    const conns: Connection[] = [];
+    let id = 1;
+    const chain = (g: string[]) => { for (let i = 0; i + 1 < g.length; i++) conns.push(makeConn(id++, g[i], g[i + 1])); };
+    chain(a);
+    chain(b);
+    for (let k = 0; k < 6; k++) chain(roads.slice(100 + k * 6, 100 + k * 6 + 5).map((z) => z.id));
+    conns.push(makeConn(id++, a[2], '3217'));
+    conns.push(makeConn(id++, '3217', b[0]));
+
+    const g = buildRoadGraph(conns);
+    expect(g.roles.get('3217')).toBe('bridge');
+    const st = relayoutRoadGraph(g, emptyRoadLayout(), a[0], { tidy: true });
+    const len = (x: string, y: string) => Math.hypot(st.pos.get(x)!.x - st.pos.get(y)!.x, st.pos.get(x)!.y - st.pos.get(y)!.y);
+    expect(len(a[2], '3217')).toBeLessThan(HUB_SPACING * 2);
+    expect(len('3217', b[0])).toBeLessThan(HUB_SPACING * 2);
+  });
+});
