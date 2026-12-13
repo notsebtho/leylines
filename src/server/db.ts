@@ -442,8 +442,8 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     /**
      * Add a connection, or fix it if the same pair is already mapped with a different timer (> ~1 min) or size.
      * Re-entering an unchanged portal does not earn stats credit.
-     * Newly added connections connected to the map's HO earn 10,000 silver (up to 250k/UTC day per user).
-     * The first person each UTC day to connect HO to any Royal Continent zone earns a separate 500k bonus.
+     * Every newly added connection earns 10,000 silver (up to 250k/UTC day per user), wherever it is.
+     * The first person each UTC day whose portal links Sectun-Qinsom to a Royal Continent zone earns a separate 500k bonus.
      */
     upsert(
       mapId: string,
@@ -496,41 +496,36 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
             };
             const reachable = reachFromHo(liveRows);
 
-            if (reachable.size > 0) {
-              const day = utcDay(now);
-              const hasRewardForConn = db.prepare(
-                `select 1 from silver_ledger where map_id=? and kind='connection' and connection_id=? and revoked_at is null limit 1`,
-              );
-              // Prevent delete-and-readd farming for the same live pair before the prior portal would have expired
-              const hasLivePairReward = db.prepare(
+            const day = utcDay(now);
+            // 10k for every new portal, wherever it is, up to 250k per member per UTC day.
+            // No reward if the same pair was already rewarded and that portal hasn't expired yet (delete-and-readd farming).
+            const pairAlreadyRewarded = db
+              .prepare(
                 `select 1 from silver_ledger s
                  join connections prev on prev.id = s.connection_id
                  where s.map_id=? and s.kind='connection' and s.revoked_at is null
-                   and prev.expires_at > ?
+                   and prev.id <> ? and prev.expires_at > ?
                    and ((prev.from_zone=? and prev.to_zone=?) or (prev.from_zone=? and prev.to_zone=?))
                  limit 1`,
-              );
-              const earnedTodayStmt = db.prepare(
-                `select coalesce(sum(amount), 0) total from silver_ledger
-                 where map_id=? and user_id=? and kind='connection' and day_utc=? and revoked_at is null`,
-              );
-              const insertLedger = db.prepare(
-                `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?)`,
-              );
-
-              for (const lr of liveRows) {
-                if (lr.created_by === 'api') continue;
-                if (!reachable.has(lr.from_zone) || !reachable.has(lr.to_zone)) continue;
-                if (hasRewardForConn.get(mapId, lr.id)) continue;
-                if (hasLivePairReward.get(mapId, now, lr.from_zone, lr.to_zone, lr.to_zone, lr.from_zone)) continue;
-                const earnedToday = (earnedTodayStmt.get(mapId, lr.created_by, day) as any).total as number;
-                const award = Math.min(CONNECTION_SILVER, Math.max(0, DAILY_CONNECTION_CAP - earnedToday));
-                if (award > 0) {
-                  insertLedger.run(mapId, lr.created_by, 'connection', award, lr.id, day, null, now);
-                  if (lr.created_by === user) silverEarned += award;
-                }
+              )
+              .get(mapId, connId, now, c.from, c.to, c.to, c.from);
+            const insertLedger = db.prepare(
+              `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?)`,
+            );
+            if (!pairAlreadyRewarded) {
+              const earnedToday = (
+                db
+                  .prepare(`select coalesce(sum(amount), 0) total from silver_ledger where map_id=? and user_id=? and kind='connection' and day_utc=? and revoked_at is null`)
+                  .get(mapId, user, day) as { total: number }
+              ).total;
+              const award = Math.min(CONNECTION_SILVER, Math.max(0, DAILY_CONNECTION_CAP - earnedToday));
+              if (award > 0) {
+                insertLedger.run(mapId, user, 'connection', award, connId, day, null, now);
+                silverEarned += award;
               }
+            }
 
+            if (reachable.size > 0) {
               // Daily 500k Royal bonus (separate from 250k/day cap): first person each UTC day whose portal makes a
               // Royal zone reachable from HO that wasn't before. A link that already existed doesn't count.
               const reachableBefore = reachFromHo(liveRows.filter((r) => r.id !== connId));

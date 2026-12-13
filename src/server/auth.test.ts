@@ -349,7 +349,7 @@ describe('shared zone notes', () => {
 });
 
 describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
-  it('excludes api from leaderboard, awards 10k per HO-connected route up to 250k/UTC day, and 500k daily Royal bonus separately', () => {
+  it('excludes api from leaderboard, awards 10k per new connection up to 250k/UTC day, and 500k daily Royal bonus separately', () => {
     const db = openDb(':memory:');
     db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [] });
     db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [] });
@@ -367,14 +367,14 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     db.setHome('main', 'TNL-100');
     db.setUserHome('u1', 'TNL-100');
 
-    // Disconnected portal NOT linked to Sectun-Qinsom (TNL-183) earns 0 silver
+    // Any new portal earns 10k, even one nowhere near Sectun-Qinsom (TNL-183)
     const disconn = db.upsert('main', 'u1', { from: 'TNL-100', to: 'TNL-101', size: 7, minutesLeft: 240 }, day1);
-    expect(disconn.silverEarned).toBe(0);
+    expect(disconn.silverEarned).toBe(10_000);
     expect(db.rewardsStatus('main', 'u1', day1).hoZoneId).toBe('TNL-183');
 
-    // Connecting TNL-001 -> TNL-100 links TNL-100 -> TNL-101 to HO too (inward/bridging scouting awards both!)
+    // Each portal is paid once, to its own mapper, when it's entered (no extra pay when a chain gets linked later)
     const bridge = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-100', size: 7, minutesLeft: 240 }, day1);
-    expect(bridge.silverEarned).toBe(20_000);
+    expect(bridge.silverEarned).toBe(10_000);
     expect(bridge.royalBonus).toBe(false);
 
     // Deleting your own portal hands its silver back; re-adding just earns it once more (no farming)

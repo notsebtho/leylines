@@ -22,7 +22,7 @@ describe('daily Royal bonus', () => {
 
     // Next UTC day, yesterday's Royal link is still open. An unrelated portal doesn't earn the bonus...
     const unrelated = db.upsert('main', 'u2', { from: 'TNL-300', to: 'TNL-301', size: 7, minutesLeft: 60 }, day2);
-    expect(unrelated).toMatchObject({ royalBonus: false, silverEarned: 0 });
+    expect(unrelated).toMatchObject({ royalBonus: false, silverEarned: 10_000 });
     // ...and neither does a HO-connected portal that links no new Royal zone.
     const nearHo = db.upsert('main', 'u2', { from: 'TNL-183', to: 'TNL-002', size: 7, minutesLeft: 60 }, day2 + 1000);
     expect(nearHo).toMatchObject({ royalBonus: false, silverEarned: 10_000 });
@@ -68,6 +68,23 @@ describe('silver balance', () => {
     expect(db.rewardsStatus('main', 'u1', t + 4000).myBalance).toBe(40_000);
     expect(db.stats('main', 0).find((s) => s.userId === 'u1')?.silverBalance).toBe(40_000);
     expect(db.silverAudit('main', { userId: 'u1' }).map((e) => e.amount)).toEqual([50_000, -10_000]);
+  });
+});
+
+describe('connection silver', () => {
+  it('pays 10k for any new portal, once per mapper, up to 250k per UTC day', () => {
+    const db = openDb(':memory:');
+    users(db, 'u1', 'u2');
+    const t = Date.UTC(2026, 11, 14, 12, 0, 0);
+    // Far from Sectun-Qinsom still pays, and linking it to the hideout later pays nobody extra
+    expect(db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-002', size: 7, minutesLeft: 300 }, t).silverEarned).toBe(10_000);
+    expect(db.upsert('main', 'u2', { from: 'TNL-183', to: 'TNL-001', size: 7, minutesLeft: 300 }, t + 1).silverEarned).toBe(10_000);
+    expect(db.rewardsStatus('main', 'u1', t + 2).myBalance).toBe(10_000);
+    // Re-entering a live portal (a timer fix) isn't a new connection
+    expect(db.upsert('main', 'u2', { from: 'TNL-002', to: 'TNL-001', size: 7, minutesLeft: 200 }, t + 3).silverEarned).toBe(0);
+    // Daily cap
+    for (let i = 0; i < 30; i++) db.upsert('main', 'u1', { from: 'TNL-050', to: `TNL-${100 + i}`, size: 7, minutesLeft: 300 }, t + 10 + i);
+    expect(db.rewardsStatus('main', 'u1', t + 100).myTodayConnectionSilver).toBe(250_000);
   });
 });
 
