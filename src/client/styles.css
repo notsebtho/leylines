@@ -320,6 +320,12 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .lg.warn-lg { background: radial-gradient(circle, var(--warn) 1.4px, transparent 1.7px) 0 50% / 5px 3px repeat-x; }
 
 /* Timer pills on connections (urgent <2h always shown; all portals when opted in) */
+.marquee { position: absolute; z-index: 5; pointer-events: none; border: 1px dashed #e8e1cfcc; background: #e8e1cf14; border-radius: 2px; }
+.multi-ring { fill: none; stroke: #e8e1cf; stroke-width: 2; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.multi-hint {
+  position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 5; pointer-events: none;
+  padding: 5px 10px; border-radius: 6px; background: #16181ef0; border: 1px solid var(--line); font-size: 12px; color: var(--text);
+}
 .timer-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .timer-pill {
   position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 4px;

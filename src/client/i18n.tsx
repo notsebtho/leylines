@@ -240,6 +240,7 @@ const en = {
   legendRoyalTip: 'Royal road: links to the Royal continent',
   legendCaerleonTip: 'Royal red road: links to Caerleon (Black Market)',
   legendExit: 'Exit',
+  multiHint: '{n} selected · drag one to move them together · Esc to clear',
 
   // ContinentPanel & ExpiryList
   continentBtn: 'Continent',
@@ -508,6 +509,7 @@ const es: Record<I18nKey, string> = {
   legendRoyalTip: 'Camino real: conecta con el continente real',
   legendCaerleonTip: 'Camino real rojo: conecta con Caerleon (Mercado Negro)',
   legendExit: 'Salida',
+  multiHint: '{n} seleccionadas · arrastra una para moverlas juntas · Esc para soltar',
 
   // ContinentPanel & ExpiryList
   continentBtn: 'Continente',
@@ -774,6 +776,7 @@ const pt: Record<I18nKey, string> = {
   legendRoyalTip: 'Estrada real: conecta ao continente real',
   legendCaerleonTip: 'Estrada real vermelha: conecta a Caerleon (Mercado Negro)',
   legendExit: 'Saída',
+  multiHint: '{n} selecionadas · arraste uma para movê-las juntas · Esc para limpar',
 
   // ContinentPanel & ExpiryList
   continentBtn: 'Continente',

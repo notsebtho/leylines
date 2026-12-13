@@ -18,6 +18,7 @@ import {
   computeHops,
   emptyRoadLayout,
   moveRoadNode,
+  moveRoadNodes,
   relayoutRoadGraph,
   type RoadLayoutState,
 } from './roadLayout';
@@ -237,7 +238,17 @@ export function RoadGraph({
   const wrapRef = useRef<HTMLDivElement>(null);
   const framedRef = useRef(false);
   const panDrag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
-  const nodeDrag = useRef<{ id: string; startClient: Pt; moved: boolean } | null>(null);
+  const nodeDrag = useRef<{ id: string; startClient: Pt; moved: boolean; group?: string[]; last?: Pt } | null>(null);
+  // Multi-select: Shift+drag on empty map draws a box, Shift+click toggles one node; drag any selected node to
+  // move the whole group. Esc or a plain click on empty map clears it.
+  const [multi, setMulti] = useState<Set<string>>(() => new Set());
+  const [marquee, setMarquee] = useState<{ a: Pt; b: Pt } | null>(null);
+  useEffect(() => {
+    if (multi.size === 0) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMulti(new Set()); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [multi.size]);
   const pointers = useRef(new Map<number, Pt>());
   const pinch = useRef<number | null>(null);
 
@@ -281,11 +292,24 @@ export function RoadGraph({
     setView({ x: cx - w / 2, y: cy - h / 2, w, h });
   };
 
-  const fitAll = () => framePoints([...layout.pos.values()], 15, 480, 380, 150, 68);
+  // Fit shows everything, with your home (Sectun-Qinsom unless you set another) in the middle of the screen
+  const fitPositions = (positions: Map<string, Pt>) => {
+    const pts = [...positions.values()];
+    const h = home ? positions.get(home) : undefined;
+    if (!h || pts.length === 0) return framePoints(pts, 15, 480, 380, 150, 68);
+    let rx = 0;
+    let ry = 0;
+    for (const p of pts) {
+      rx = Math.max(rx, Math.abs(p.x - h.x));
+      ry = Math.max(ry, Math.abs(p.y - h.y));
+    }
+    framePoints([{ x: h.x - rx, y: h.y - ry }, { x: h.x + rx, y: h.y + ry }], 15, 480, 380, 150, 68);
+  };
+  const fitAll = () => fitPositions(layout.pos);
   useEffect(() => {
     if (!pendingFitRef.current) return;
     pendingFitRef.current = false;
-    framePoints([...target.pos.values()], 15, 480, 380, 150, 68);
+    fitPositions(target.pos);
   }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Focal node for 2–3 hop local detail
@@ -681,15 +705,33 @@ export function RoadGraph({
           if (e.button === 2) return;
           setCtxMenu(null);
           if (nodeDrag.current) return;
+          if (e.shiftKey && e.button === 0) {
+            const pt = localPosOf(e);
+            (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+            setMarquee({ a: pt, b: pt });
+            return;
+          }
           pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
           panDrag.current = { x: e.clientX, y: e.clientY, moved: false };
         }}
         onPointerMove={(e) => {
+          if (marquee) {
+            const pt = localPosOf(e);
+            setMarquee((m) => (m ? { a: m.a, b: pt } : m));
+            return;
+          }
           if (nodeDrag.current) {
             const d = nodeDrag.current;
             if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) > 4) d.moved = true;
             if (!d.moved) return;
             const wp = clientToWorld(e.clientX, e.clientY);
+            if (d.group) {
+              const last = d.last ?? clientToWorld(d.startClient.x, d.startClient.y);
+              const group = d.group;
+              setLayout((prev) => moveRoadNodes(prev, graph, group, wp.x - last.x, wp.y - last.y));
+              d.last = wp;
+              return;
+            }
             setLayout((prev) => moveRoadNode(prev, graph, d.id, wp));
             return;
           }
@@ -715,12 +757,26 @@ export function RoadGraph({
           d.y = e.clientY;
         }}
         onPointerUp={(e) => {
+          if (marquee) {
+            const x0 = Math.min(marquee.a.x, marquee.b.x), x1 = Math.max(marquee.a.x, marquee.b.x);
+            const y0 = Math.min(marquee.a.y, marquee.b.y), y1 = Math.max(marquee.a.y, marquee.b.y);
+            setMarquee(null);
+            if (x1 - x0 < 4 && y1 - y0 < 4) return;
+            const inside = [...layout.pos].filter(([, p]) => {
+              const sp = toScreen(p);
+              return sp.x >= x0 && sp.x <= x1 && sp.y >= y0 && sp.y <= y1;
+            }).map(([id]) => id);
+            setMulti((prev) => new Set([...prev, ...inside]));
+            return;
+          }
           if (nodeDrag.current) {
             const d = nodeDrag.current;
             nodeDrag.current = null;
-            if (!d.moved) handleNodeClick(d.id);
+            if (!d.moved && !d.group) handleNodeClick(d.id);
             return;
           }
+          // A plain click on empty map clears a multi-selection
+          if (panDrag.current && !panDrag.current.moved && multi.size > 0) setMulti(new Set());
           pointers.current.delete(e.pointerId);
           if (pointers.current.size < 2) pinch.current = null;
           panDrag.current = null;
@@ -850,7 +906,7 @@ export function RoadGraph({
                 data-role={meta.role}
                 data-zone-tag={zoneTag?.tag}
                 data-road-type={isRoyalRedHub ? 'RR' : isRoyalHub ? 'R' : isStaticBrecilienNode(id) ? 'BRECILIEN' : undefined}
-                className={`rnode ${meta.role} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''}`}
+                className={`rnode ${meta.role} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''} ${multi.has(id) ? 'multi' : ''}`}
                 transform={`translate(${p.x},${p.y})`}
                 onPointerEnter={() => { onHoverConn(null); onHoverNode(isStaticBrecilienNode(id) ? id : rid); }}
                 onPointerLeave={() => onHoverNode(null)}
@@ -872,11 +928,23 @@ export function RoadGraph({
                   if (e.button === 2) return;
                   setCtxMenu(null);
                   e.stopPropagation();
+                  if (e.shiftKey) {
+                    // Shift+click adds or removes this node from the multi-selection
+                    setMulti((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    });
+                    return;
+                  }
                   (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-                  nodeDrag.current = { id, startClient: { x: e.clientX, y: e.clientY }, moved: false };
+                  const group = multi.has(id) && multi.size > 1 ? [...multi] : undefined;
+                  nodeDrag.current = { id, startClient: { x: e.clientX, y: e.clientY }, moved: false, group };
                 }}
               >
                 <circle className="hit" r={Math.max(12, meta.radiusPx + 6) / ppu} />
+                {multi.has(id) && <circle className="multi-ring" r={rMap * 1.7} />}
                 {zoneTag && (
                   <circle
                     className={`tag-ring ${zoneTag.tag}`}
@@ -1077,6 +1145,23 @@ export function RoadGraph({
           </text>
         ))}
       </svg>
+
+      {marquee && (
+        <div
+          className="marquee"
+          style={{
+            left: Math.min(marquee.a.x, marquee.b.x),
+            top: Math.min(marquee.a.y, marquee.b.y),
+            width: Math.abs(marquee.b.x - marquee.a.x),
+            height: Math.abs(marquee.b.y - marquee.a.y),
+          }}
+        />
+      )}
+      {multi.size > 0 && (
+        <div className="multi-hint">
+          {t('multiHint', { n: multi.size })}
+        </div>
+      )}
 
       {/* Always-visible timers on portals closing within 2h (or all portals when enabled in Settings) */}
       {timerPills.length > 0 && (

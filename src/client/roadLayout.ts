@@ -621,8 +621,9 @@ export function updateRoadLayout(
     pos.clear();
     const comps = hubComponents(layoutNodes, hubAdj, preferredRoot);
     // Pack disconnected components in disjoint 2D shelf boxes (exact fan+label bounds -> zero inter-component crossings)
-    const compGapX = 210;
-    const compGapY = 175;
+    // Generous gaps so separate chains read as separate at a glance
+    const compGapX = 420;
+    const compGapY = 320;
     let rowStartX = 0;
     let rowX = 0;
     let rowY = 0;
@@ -736,7 +737,7 @@ export function updateRoadLayout(
       for (const comp of newComps) {
         const localPos = layoutFreshHubComponent(comp, hubAdj, layoutEdges, graph.exitsByHub, preferredRoot);
         const b = measureComponentBoundsWithFans(comp, localPos, graph);
-        const shiftX = pos.size === 0 ? 0 : nextRightX - b.minX + 180;
+        const shiftX = pos.size === 0 ? 0 : nextRightX - b.minX + 420;
         for (const [id, p] of localPos) pos.set(id, { x: p.x + shiftX, y: p.y });
         nextRightX = b.maxX + shiftX;
       }
@@ -795,6 +796,27 @@ export function moveRoadNode(
       if (ep) pos.set(ex, { x: ep.x + dx, y: ep.y + dy });
     }
   }
+  return { ...state, pos, pinned };
+}
+
+/**
+ * Move several nodes together by the same offset (multi-select drag), keeping their positions relative to
+ * each other. Each moved node is pinned; exits of moved hubs come along unless they're pinned elsewhere.
+ */
+export function moveRoadNodes(state: RoadLayoutState, graph: RoadGraph, ids: Iterable<string>, dx: number, dy: number): RoadLayoutState {
+  const pos = new Map(state.pos);
+  const pinned = new Set(state.pinned);
+  const moving = new Set([...ids].filter((id) => pos.has(id)));
+  for (const id of [...moving]) {
+    if (graph.roles.get(id) !== 'hub') continue;
+    for (const ex of graph.exitsByHub.get(id) ?? []) if (!pinned.has(ex)) moving.add(ex);
+  }
+  for (const id of moving) {
+    const p = pos.get(id);
+    if (!p) continue;
+    pos.set(id, { x: p.x + dx, y: p.y + dy });
+  }
+  for (const id of ids) if (pos.has(id)) pinned.add(id);
   return { ...state, pos, pinned };
 }
 

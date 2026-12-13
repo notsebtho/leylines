@@ -7,7 +7,7 @@ import { openDb } from '../server/db';
 import { computeReachableFromHome, DEFAULT_HOME_ID } from '../shared/reachability';
 import { zones } from '../shared/zones';
 import type { Connection } from '../shared/types';
-import { buildRoadGraph, emptyRoadLayout, fitRigid, HUB_SPACING, moveRoadNode, relayoutRoadGraph, segCrosses, SPOKE_BASE_RADIUS, updateRoadLayout } from './roadLayout';
+import { buildRoadGraph, emptyRoadLayout, fitRigid, HUB_SPACING, moveRoadNode, moveRoadNodes, relayoutRoadGraph, segCrosses, SPOKE_BASE_RADIUS, updateRoadLayout } from './roadLayout';
 import { placeLabels, rectsOverlap, segmentIntersectsRect, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 
 const roads = zones.filter((z) => z.kind === 'road');
@@ -349,5 +349,42 @@ describe('world zone bridges', () => {
     const len = (x: string, y: string) => Math.hypot(st.pos.get(x)!.x - st.pos.get(y)!.x, st.pos.get(x)!.y - st.pos.get(y)!.y);
     expect(len(a[2], '3217')).toBeLessThan(HUB_SPACING * 2);
     expect(len('3217', b[0])).toBeLessThan(HUB_SPACING * 2);
+  });
+});
+
+describe('moving several zones at once', () => {
+  it('shifts every selected zone (and its exits) by the same amount and keeps them there', () => {
+    const hubs = roads.slice(200, 204).map((z) => z.id);
+    const conns: Connection[] = [
+      makeConn(1, hubs[0], hubs[1]),
+      makeConn(2, hubs[1], hubs[2]),
+      makeConn(3, hubs[2], hubs[3]),
+      makeConn(4, hubs[1], worlds[5].id),
+    ];
+    const g = buildRoadGraph(conns);
+    const st = relayoutRoadGraph(g, emptyRoadLayout(), hubs[0]);
+    const before = new Map([...st.pos].map(([k, p]) => [k, { ...p }]));
+    const moved = moveRoadNodes(st, g, [hubs[1], hubs[2]], 300, -120);
+    for (const id of [hubs[1], hubs[2], worlds[5].id]) {
+      expect(moved.pos.get(id)).toEqual({ x: before.get(id)!.x + 300, y: before.get(id)!.y - 120 });
+    }
+    expect(moved.pos.get(hubs[0])).toEqual(before.get(hubs[0]));
+    expect(moved.pinned.has(hubs[1]) && moved.pinned.has(hubs[2])).toBe(true);
+    // A later re-layout keeps the moved group where it was dropped
+    const again = relayoutRoadGraph(buildRoadGraph([...conns, makeConn(5, hubs[3], worlds[6].id)]), moved, hubs[0]);
+    expect(again.pos.get(hubs[1])).toEqual(moved.pos.get(hubs[1]));
+    expect(again.pos.get(hubs[2])).toEqual(moved.pos.get(hubs[2]));
+  });
+});
+
+describe('separate chains', () => {
+  it('are laid out with a wide gap between them', () => {
+    const a = roads.slice(300, 303).map((z) => z.id);
+    const b = roads.slice(310, 313).map((z) => z.id);
+    const conns = [makeConn(1, a[0], a[1]), makeConn(2, a[1], a[2]), makeConn(3, b[0], b[1]), makeConn(4, b[1], b[2])];
+    const st = relayoutRoadGraph(buildRoadGraph(conns), emptyRoadLayout(), a[0], { tidy: true });
+    let closest = Infinity;
+    for (const x of a) for (const y of b) closest = Math.min(closest, Math.hypot(st.pos.get(x)!.x - st.pos.get(y)!.x, st.pos.get(x)!.y - st.pos.get(y)!.y));
+    expect(closest).toBeGreaterThan(HUB_SPACING * 1.25);
   });
 });
