@@ -142,9 +142,31 @@ export function ContinentPanel({
     onRouteAnchors(map);
   }, [route, routeWorld.nodeIds, view, px, onRouteAnchors]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Connected-component reachability from effective home (active non-expired connections only).
+  // Connected-component reachability from effective home, plus the selected system's chain
+  // whenever the user clicks a mapped system outside home's component.
   // Applies ONLY to road-exit markers; permanent landmarks (Royal, Portal, Rest cities) are always visible.
-  const reach = useMemo(() => computeReachableFromHome(homeId, conns, now), [homeId, conns, now]);
+  const homeReach = useMemo(() => computeReachableFromHome(homeId, conns, now), [homeId, conns, now]);
+  const selectedReach = useMemo(
+    () =>
+      selected && selected.id !== homeId && !homeReach.reachableNodes.has(selected.id)
+        ? computeReachableFromHome(selected.id, conns, now)
+        : null,
+    [selected, homeId, homeReach.reachableNodes, conns, now],
+  );
+  const reach = useMemo(() => {
+    if (!selectedReach || !selectedReach.homeConnected) return homeReach;
+    const reachableNodes = new Set(homeReach.reachableNodes);
+    for (const id of selectedReach.reachableNodes) reachableNodes.add(id);
+    const reachableExits = new Set(homeReach.reachableExits);
+    for (const id of selectedReach.reachableExits) reachableExits.add(id);
+    return {
+      homeId: homeReach.homeId,
+      homeConnected: homeReach.homeConnected,
+      reachableNodes,
+      reachableExits,
+    };
+  }, [homeReach, selectedReach]);
+  const showingSelectedChain = Boolean(selectedReach && selectedReach.homeConnected);
   const reachableConns = useMemo(
     () =>
       conns.filter(
@@ -234,7 +256,14 @@ export function ContinentPanel({
       onPointerLeave={() => { setTipPos(null); onHoverNode(null); }}
     >
       <div className="panel-b-bar">
-        <span className="panel-b-title">Continent · {exits.size} exits</span>
+        <span
+          className="panel-b-title"
+          title={showingSelectedChain && selected
+            ? `Showing exits connected to ${zoneById.get(reach.homeId)?.name ?? reach.homeId} + ${selected.name}'s chain`
+            : `Showing exits connected to ${zoneById.get(reach.homeId)?.name ?? reach.homeId}`}
+        >
+          Continent · {exits.size} exits{showingSelectedChain && selected ? ` (+ ${selected.name})` : ''}
+        </span>
         <div className="panel-b-actions">
           <button className={showLinks ? 'on' : ''} onClick={() => setShowLinks((s) => !s)} title="Toggle world links">
             Links
@@ -430,8 +459,8 @@ export function ContinentPanel({
         </g>
       </svg>
 
-      {/* Hint when home isn't connected to any mapped road */}
-      {!reach.homeConnected && (
+      {/* Hint when home isn't connected to any mapped road and no selected chain has exits */}
+      {!reach.homeConnected && exits.size === 0 && (
         <div className="continent-hint" role="status">
           Home ({zoneById.get(reach.homeId)?.name ?? reach.homeId}) isn&apos;t connected to any mapped road
         </div>

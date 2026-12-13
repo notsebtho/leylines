@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   BRECILIEN_ID,
   BRECILIEN_STATIC_ROAD_SET,
@@ -182,6 +182,7 @@ export function RoadGraph({
   const [tipPos, setTipPos] = useState<{ x: number; y: number } | null>(null);
   const [jumpQuery, setJumpQuery] = useState('');
   const [jumpOpen, setJumpOpen] = useState(false);
+  const gridId = useId();
 
   const svgRef = useRef<SVGSVGElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -597,6 +598,13 @@ export function RoadGraph({
     onSelectZone(z);
   };
 
+  // Adaptive world-space dotted grid spacing (keeps dots ~24–64px apart on screen as you zoom)
+  const visW = Math.max(view.w, px.w / Math.max(1e-4, ppu));
+  const visH = Math.max(view.h, px.h / Math.max(1e-4, ppu));
+  let gridStep = 40;
+  while (gridStep * ppu < 24 && gridStep < 4096) gridStep *= 2;
+  while (gridStep * ppu > 64 && gridStep > 5) gridStep /= 2;
+
   return (
     <div
       ref={wrapRef}
@@ -660,6 +668,21 @@ export function RoadGraph({
           panDrag.current = null;
         }}
       >
+        {/* Subtle world-space dotted grid background */}
+        <defs>
+          <pattern id={gridId} width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
+            <circle cx={gridStep / 2} cy={gridStep / 2} r={1.15 / ppu} fill="#e8e1cf" fillOpacity={0.14} />
+          </pattern>
+        </defs>
+        <rect
+          x={view.x - visW}
+          y={view.y - visH}
+          width={visW * 3}
+          height={visH * 3}
+          fill={`url(#${gridId})`}
+          pointerEvents="none"
+        />
+
         {/* Active route trace along Roads portals */}
         {routeSegments.length > 0 && (
           <g className="route-trace">
