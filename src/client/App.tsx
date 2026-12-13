@@ -133,23 +133,22 @@ export function App() {
   const canEdit = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && (auth.user.access === 'edit' || auth.user.access === 'admin')));
 
   // Auto-sync Discord role changes without requiring re-login:
-  // - Waiting for role (access === 'none'): check every 20s and on tab focus so access unlocks automatically
+  // - Waiting for role (access === 'none'): re-check on tab focus/visibility or via "Check again" (no polling timer)
   // - Active session: check every 3 minutes and on tab focus so role grants/revocations take effect promptly
   useEffect(() => {
     if (!auth || auth.authMode !== 'discord' || !auth.user) return;
     const waitingForRole = auth.user.access === 'none';
-    const intervalMs = waitingForRole ? 20_000 : 3 * 60_000;
     const sync = () => {
       api.me({ refresh: waitingForRole })
         .then((res) => applyAuth(res, false))
         .catch(() => {});
     };
-    const timer = setInterval(sync, intervalMs);
+    const timer = waitingForRole ? null : setInterval(sync, 3 * 60_000);
     const onFocus = () => { if (document.visibilityState === 'visible') sync(); };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
     };
@@ -295,7 +294,7 @@ export function App() {
             </div>
           </div>
           <p className="muted">
-            You're signed in, but this Discord account doesn't have access to this map yet. Once you have the required role in Discord, access will unlock here automatically (no need to re-login).
+            You're signed in, but this Discord account doesn't have access to this map yet. Once you have the required role in Discord, switch back to this tab or click Check again (no need to re-login).
           </p>
           <div className="row">
             <button className="discord-btn" disabled={checkingAccess} onClick={checkAccessNow}>

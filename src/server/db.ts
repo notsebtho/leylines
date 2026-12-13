@@ -276,6 +276,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     deleteSession(token: string) {
       db.prepare(`delete from sessions where token=?`).run(token);
     },
+    deleteSessionsWithoutTokens() {
+      db.prepare(`delete from sessions where user_id in (select id from users where access_token is null and refresh_token is null)`).run();
+    },
     getAccessRules(mapId: string): AccessRule[] {
       return (db.prepare(`select subject_type, subject_id, level from map_access where map_id=?`).all(mapId) as any[]).map((r) => ({
         subjectType: r.subject_type,

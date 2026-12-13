@@ -202,6 +202,11 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
   const fetchFn = opts.fetchFn ?? fetch;
   const inFlightRefresh = new Map<string, Promise<UserRecord>>();
 
+  // Sign out any legacy pre-upgrade Discord sessions that don't have OAuth tokens stored yet
+  if (cfg.authMode === 'discord') {
+    db.deleteSessionsWithoutTokens();
+  }
+
   const resolveSessionUser = (req: FastifyRequest): UserRecord | null => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     return token ? db.getSessionUser(token) : null;
