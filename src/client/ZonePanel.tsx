@@ -2,7 +2,7 @@ import { HomeIcon } from './HomeRing';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, BRECILIEN_STATIC_ROAD_SET, getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
 import { formatMinutes } from '../shared/parse';
-import type { Connection, ZoneNote } from '../shared/types';
+import { ZONE_TAGS, type Connection, type ZoneNote, type ZoneTag, type ZoneTagKind } from '../shared/types';
 import { ZoneBadge } from './ZoneBadge';
 import { ZoneName } from './ZoneName';
 import { useI18n, type I18nKey } from './i18n';
@@ -344,11 +344,13 @@ interface Props {
   flatView: boolean;
   onToggleFlatView: () => void;
   notes: ZoneNote[];
+  tag: ZoneTag | null;
   canEdit: boolean;
   isAdmin: boolean;
   currentUserId: string | null;
   onAddNote: (body: string) => Promise<void>;
   onDeleteNote: (id: number) => Promise<void>;
+  onSetTag: (tag: ZoneTagKind | null) => void;
   onRouteTo: () => void;
   onSetHome: () => void;
   onPick: (z: Zone) => void;
@@ -362,16 +364,18 @@ export function ZonePanel({
   flatView,
   onToggleFlatView,
   notes,
+  tag,
   canEdit,
   isAdmin,
   currentUserId,
   onAddNote,
   onDeleteNote,
+  onSetTag,
   onRouteTo,
   onSetHome,
   onPick,
 }: Props) {
-  const { t, portalLabel, colorLabel, formatAgo } = useI18n();
+  const { t, portalLabel, colorLabel, tagLabel, formatAgo } = useI18n();
   const [d, setD] = useState<Details | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteBusy, setNoteBusy] = useState(false);
@@ -419,10 +423,34 @@ export function ZonePanel({
   return (
     <div className="entry zone-panel">
       <div>
-        <h2><span><ZoneName zone={zone} /></span>{isHome && <span className="home-tag"><HomeIcon size={13} /> {t('homeTag')}</span>}</h2>
+        <h2>
+          <span><ZoneName zone={zone} /></span>
+          {isHome && <span className="home-tag"><HomeIcon size={13} /> {t('homeTag')}</span>}
+          {tag && <span className={`tag-badge ${tag.tag}`}>{tagLabel(tag.tag)}</span>}
+        </h2>
         <p className="muted cap">{label}</p>
+        {tag && (
+          <p className="muted small" style={{ margin: '2px 0 0' }}>
+            {tagLabel(tag.tag)} · {tag.updatedBy} · {formatAgo(tag.updatedAt, now)}
+          </p>
+        )}
       </div>
       <button className="primary" onClick={onRouteTo}>{t('routeHere')}</button>
+
+      {canEdit && (
+        <div className="zone-tag-bar">
+          {ZONE_TAGS.map((tg) => (
+            <button
+              key={tg}
+              type="button"
+              className={`tag-pill ${tg} ${tag?.tag === tg ? 'on' : ''}`}
+              onClick={() => onSetTag(tag?.tag === tg ? null : tg)}
+            >
+              {tagLabel(tg)}
+            </button>
+          ))}
+        </div>
+      )}
 
       {(notes.length > 0 || canEdit) && (
         <section className="zone-notes">

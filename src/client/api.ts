@@ -1,4 +1,4 @@
-import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote } from '../shared/types';
+import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote, ZoneTag, ZoneTagKind } from '../shared/types';
 
 export const MAP_ID = 'main';
 
@@ -6,7 +6,9 @@ export type StreamMsg =
   | { type: 'upsert'; conn: Connection }
   | { type: 'delete'; id: number }
   | { type: 'note:add'; note: ZoneNote }
-  | { type: 'note:delete'; id: number; zoneId: string };
+  | { type: 'note:delete'; id: number; zoneId: string }
+  | { type: 'tag:set'; tag: ZoneTag }
+  | { type: 'tag:clear'; zoneId: string };
 
 export function getUser(): string {
   try { return localStorage.getItem('rm.user') ?? ''; } catch { return ''; }
@@ -60,6 +62,9 @@ export const api = {
     call<ZoneNote>('POST', `/api/maps/${MAP_ID}/notes`, { zoneId, body }),
   deleteNote: (id: number) =>
     call<{ ok: true }>('DELETE', `/api/maps/${MAP_ID}/notes/${id}`),
+  tags: () => call<ZoneTag[]>('GET', `/api/maps/${MAP_ID}/tags`),
+  setTag: (zoneId: string, tag: ZoneTagKind | null) =>
+    call<{ ok: true; tag: ZoneTag | null }>('PUT', `/api/maps/${MAP_ID}/tags/${encodeURIComponent(zoneId)}`, { tag }),
   stream: (on: (msg: StreamMsg) => void) => {
     const es = new EventSource(`/api/maps/${MAP_ID}/stream`);
     es.onmessage = (e) => on(JSON.parse(e.data));

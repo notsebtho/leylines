@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
-import { LOCALES, type AuthStatus, type Connection, type Locale, type ZoneNote } from '../shared/types';
+import { LOCALES, type AuthStatus, type Connection, type Locale, type ZoneNote, type ZoneTag, type ZoneTagKind } from '../shared/types';
 import { PORTAL_BIND_IDS, PORTAL_BINDS, type RouteStep } from '../shared/route';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
 import { formatMinutes } from '../shared/parse';
@@ -89,6 +89,7 @@ export function App() {
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [conns, setConns] = useState<Connection[]>([]);
   const [notes, setNotes] = useState<ZoneNote[]>([]);
+  const [tags, setTags] = useState<ZoneTag[]>([]);
   const [now, setNow] = useState(Date.now());
   const [tab, setTab] = useState<Tab>('add');
   const [mode, setMode] = useState<EntryMode>(() => (store.get('rm.mode') as EntryMode) || 'form');
@@ -236,6 +237,7 @@ export function App() {
     if (!hasAccess) return;
     api.list().then(setConns).catch(() => {});
     api.notes().then(setNotes).catch(() => {});
+    api.tags().then(setTags).catch(() => {});
     if (isAdmin) {
       api.flags().then((list) => setPendingFlags(list.length)).catch(() => {});
     } else {
@@ -246,6 +248,10 @@ export function App() {
         setNotes((ns) => [m.note, ...ns.filter((n) => n.id !== m.note.id)]);
       } else if (m.type === 'note:delete') {
         setNotes((ns) => ns.filter((n) => n.id !== m.id));
+      } else if (m.type === 'tag:set') {
+        setTags((ts) => [m.tag, ...ts.filter((x) => x.zoneId !== m.tag.zoneId)]);
+      } else if (m.type === 'tag:clear') {
+        setTags((ts) => ts.filter((x) => x.zoneId !== m.zoneId));
       } else {
         setConns((cs) => (m.type === 'delete' ? cs.filter((c) => c.id !== m.id) : [...cs.filter((c) => c.id !== m.conn.id), m.conn]));
         if (m.type === 'delete' && isAdmin) {
@@ -261,6 +267,7 @@ export function App() {
     await api.logout().catch(() => {});
     setConns([]);
     setNotes([]);
+    setTags([]);
     setPendingFlags(0);
     setHome(null);
     setAuth({ authMode: 'discord', user: null });
@@ -363,6 +370,7 @@ export function App() {
     }
     return map;
   }, [notes]);
+  const tagsByZone = useMemo(() => new Map(tags.map((tg) => [tg.zoneId, tg])), [tags]);
   const currentUserId = auth?.authMode === 'discord' ? (auth.user?.id ?? null) : (devUser || null);
   const addZoneNote = async (zoneId: string, body: string) => {
     const note = await api.addNote(zoneId, body);
@@ -371,6 +379,14 @@ export function App() {
   const deleteZoneNote = async (id: number) => {
     await api.deleteNote(id);
     setNotes((ns) => ns.filter((n) => n.id !== id));
+  };
+  const setZoneTag = (zoneId: string, tag: ZoneTagKind | null) => {
+    api.setTag(zoneId, tag)
+      .then((res) => {
+        if (res.tag) setTags((ts) => [res.tag!, ...ts.filter((x) => x.zoneId !== zoneId)]);
+        else setTags((ts) => ts.filter((x) => x.zoneId !== zoneId));
+      })
+      .catch((e) => alertLine(e));
   };
 
   if (!auth) {
@@ -524,11 +540,13 @@ export function App() {
             flatView={flatView}
             onToggleFlatView={() => saveFlatView(!flatView)}
             notes={notesByZone.get(selected.id) ?? []}
+            tag={tagsByZone.get(selected.id) ?? null}
             canEdit={canEdit}
             isAdmin={isAdmin}
             currentUserId={currentUserId}
             onAddNote={(body) => addZoneNote(selected.id, body)}
             onDeleteNote={deleteZoneNote}
+            onSetTag={(tg) => setZoneTag(selected.id, tg)}
             onRouteTo={() => { setRouteTo((r) => ({ zone: selected, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
             onSetHome={() => saveHome(selected.id)}
             onPick={(z) => { selectNode(z); center(z.id); }}
@@ -625,12 +643,20 @@ export function App() {
             focus={focus}
             showAllTimers={showAllTimers}
             notesByZone={notesByZone}
+            tagsByZone={tagsByZone}
+            canEdit={canEdit}
+            isAdmin={isAdmin}
             hoveredNodeId={hoveredNodeId}
             hoveredConnId={hoveredConnId}
             onHoverNode={setHoveredNodeId}
             onHoverConn={setHoveredConnId}
             onSelectZone={selectNode}
             onJumpToZone={jumpToZone}
+            onSetTag={setZoneTag}
+            onRemoveConn={(id, reason) => { api.remove(id, reason).catch((e) => alertLine(e)); }}
+            onRouteTo={(z) => { setRouteTo((r) => ({ zone: z, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
+            onSetHome={saveHome}
+            onQuickAddSaved={(savedFrom) => setFrom(savedFrom)}
             onClearRoute={() => { setRoute(null); setTakenRoute(null); }}
             onRouteAnchors={onAnchorsA}
             onCenterHome={() => {

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { LOCALES, type AccessLevel, type Locale } from '../shared/types';
+import { LOCALES, type AccessLevel, type Locale, type ZoneTagKind } from '../shared/types';
 import type { ZoneColor } from '../shared/zones';
 import type { CityKind } from './RoyalCityIcon';
 
@@ -268,6 +268,21 @@ const en = {
   cityPortal: 'Portal City',
   cityRest: 'Outlands Rest',
   cityBrecilien: 'Mists City',
+
+  // Zone tags & right-click context menu
+  tagStatus: 'Status',
+  tagRally: 'Rally',
+  tagDanger: 'Danger',
+  tagFriendly: 'Friendly',
+  tagClear: 'Clear status',
+  ctxAddFromHere: 'Add connection from here',
+  ctxAddConnection: 'Add connection…',
+  ctxRemoveClosed: 'Remove connection (Closed)',
+  ctxFlagWrong: 'Flag connection as wrong',
+  ctxOpenZone: 'Open zone & notes',
+  ctxInspectZone: 'Inspect {name}',
+  quickAddTitle: 'Add connection',
+  closeWord: 'Close',
 } as const;
 
 export type I18nKey = keyof typeof en;
@@ -521,6 +536,21 @@ const es: Record<I18nKey, string> = {
   cityPortal: 'Ciudad Portal',
   cityRest: 'Descanso de Tierras Lejanas',
   cityBrecilien: 'Ciudad de las Nieblas',
+
+  // Zone tags & right-click context menu
+  tagStatus: 'Estado',
+  tagRally: 'Reunión',
+  tagDanger: 'Peligro',
+  tagFriendly: 'Aliado',
+  tagClear: 'Quitar estado',
+  ctxAddFromHere: 'Añadir conexión desde aquí',
+  ctxAddConnection: 'Añadir conexión…',
+  ctxRemoveClosed: 'Quitar conexión (Cerrado)',
+  ctxFlagWrong: 'Marcar conexión errónea',
+  ctxOpenZone: 'Abrir zona y notas',
+  ctxInspectZone: 'Ver {name}',
+  quickAddTitle: 'Añadir conexión',
+  closeWord: 'Cerrar',
 };
 
 const pt: Record<I18nKey, string> = {
@@ -772,6 +802,21 @@ const pt: Record<I18nKey, string> = {
   cityPortal: 'Cidade Portal',
   cityRest: 'Descanso das Terras Distantes',
   cityBrecilien: 'Cidade das Brumas',
+
+  // Zone tags & right-click context menu
+  tagStatus: 'Status',
+  tagRally: 'Reunião',
+  tagDanger: 'Perigo',
+  tagFriendly: 'Aliado',
+  tagClear: 'Limpar status',
+  ctxAddFromHere: 'Adicionar conexão daqui',
+  ctxAddConnection: 'Adicionar conexão…',
+  ctxRemoveClosed: 'Remover conexão (Fechado)',
+  ctxFlagWrong: 'Marcar conexão errada',
+  ctxOpenZone: 'Abrir zona e notas',
+  ctxInspectZone: 'Ver {name}',
+  quickAddTitle: 'Adicionar conexão',
+  closeWord: 'Fechar',
 };
 
 export const TRANSLATIONS: Record<Locale, Record<I18nKey, string>> = { en, es, pt };
@@ -793,6 +838,7 @@ export interface I18nCtx {
   portalLabel: (size: number) => string;
   colorLabel: (color: ZoneColor) => string;
   cityKindLabel: (kind: CityKind) => string;
+  tagLabel: (tag: ZoneTagKind) => string;
   accessLabel: (level: AccessLevel) => string;
   formatAgo: (at: number, now?: number) => string;
   formatRemaining: (minutesLeft: number) => string;
@@ -820,6 +866,12 @@ const ACCESS_KEY: Record<AccessLevel, I18nKey> = {
   admin: 'accessAdmin',
 };
 
+const TAG_KEY: Record<ZoneTagKind, I18nKey> = {
+  rally: 'tagRally',
+  danger: 'tagDanger',
+  friendly: 'tagFriendly',
+};
+
 export function makeI18n(locale: Locale, setLocale: (loc: Locale) => void): I18nCtx {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(locale, key, vars);
   return {
@@ -829,6 +881,7 @@ export function makeI18n(locale: Locale, setLocale: (loc: Locale) => void): I18n
     portalLabel: (size: number) => (size === 20 ? t('portalGold') : size === 7 ? t('portalBlue') : `${size}`),
     colorLabel: (color: ZoneColor) => t(COLOR_KEY[color]),
     cityKindLabel: (kind: CityKind) => t(CITY_KIND_KEY[kind]),
+    tagLabel: (tag: ZoneTagKind) => t(TAG_KEY[tag]),
     accessLabel: (level: AccessLevel) => t(ACCESS_KEY[level]),
     formatAgo: (at: number, now = Date.now()) => {
       const mins = Math.max(0, Math.round((now - at) / 60_000));

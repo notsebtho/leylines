@@ -7,7 +7,7 @@ import { openDb } from './db';
 import { createAuth, loadAuthConfig, ROLE_REFRESH_TTL_MS } from './auth';
 import { resolveZone, zoneById } from '../shared/zones';
 import { DEFAULT_SIZE, parseTime, SIZES, type PortalSize } from '../shared/parse';
-import type { DeleteReason, NewConnection } from '../shared/types';
+import { ZONE_TAGS, type DeleteReason, type NewConnection, type ZoneTagKind } from '../shared/types';
 
 // Load local env files if present (real env vars take precedence when loadEnvFile skips existing keys; load .env.local then .env)
 for (const f of ['.env.local', '.env']) {
@@ -231,6 +231,34 @@ app.delete<{ Params: { map: string; id: string } }>('/api/maps/:map/notes/:id', 
   broadcast(map, { type: 'note:delete', id, zoneId: res.zoneId });
   return { ok: true };
 });
+
+app.get<{ Params: { map: string } }>('/api/maps/:map/tags', async (req, reply) => {
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
+  return db.listTags(req.params.map);
+});
+
+app.put<{ Params: { map: string; zoneId: string }; Body: { tag?: ZoneTagKind | null } }>(
+  '/api/maps/:map/tags/:zoneId',
+  async (req, reply) => {
+    const { map, zoneId } = req.params;
+    const user = await auth.requireMapAccess(req, reply, map, 'edit');
+    if (!user) return;
+    const zone = zoneById.get(zoneId);
+    if (!zone) return reply.code(400).send({ error: 'Unknown zone' });
+    const raw = req.body?.tag ?? null;
+    if (raw === null || (raw as string) === '') {
+      db.clearTag(map, zone.id);
+      broadcast(map, { type: 'tag:clear', zoneId: zone.id });
+      return { ok: true, tag: null };
+    }
+    if (!(ZONE_TAGS as readonly string[]).includes(raw)) {
+      return reply.code(400).send({ error: `Tag must be one of: ${ZONE_TAGS.join(', ')} (or null)` });
+    }
+    const saved = db.setTag(map, zone.id, raw as ZoneTagKind, user.id);
+    broadcast(map, { type: 'tag:set', tag: saved });
+    return { ok: true, tag: saved };
+  },
+);
 
 app.post<{ Params: { map: string }; Body: { ids: number[] } }>('/api/maps/:map/route-used', async (req, reply) => {
   const user = await auth.requireMapAccess(req, reply, req.params.map, 'view');

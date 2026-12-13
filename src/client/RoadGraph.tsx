@@ -10,7 +10,7 @@ import {
   zoneById,
   type Zone,
 } from '../shared/zones';
-import type { Connection, ZoneNote } from '../shared/types';
+import { ZONE_TAGS, type Connection, type DeleteReason, type ZoneNote, type ZoneTag, type ZoneTagKind } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import type { Pt } from './layout';
 import {
@@ -26,7 +26,19 @@ import { COLOR_7, COLOR_20, getEdgeVisual, WARN_MINUTES } from './edgeStyle';
 import { BlackMarketRoadGlyph, CITY_MARKERS, CityGlyph, RoyalRoadGlyph } from './RoyalCityIcon';
 import { ZoneName } from './ZoneName';
 import { HomeIcon, HomeRing } from './HomeRing';
+import { QuickAddPopover } from './QuickAddPopover';
 import { useI18n } from './i18n';
+
+const TAG_COLOR: Record<ZoneTagKind, string> = {
+  rally: '#f59e0b',
+  danger: '#ef4444',
+  friendly: '#22c55e',
+};
+
+type ContextMenuState =
+  | { kind: 'node'; x: number; y: number; zone: Zone; soloConn: Connection | null }
+  | { kind: 'edge'; x: number; y: number; conn: Connection; from: Zone | null; to: Zone | null }
+  | { kind: 'canvas'; x: number; y: number };
 
 interface Props {
   conns: Connection[];
@@ -38,6 +50,9 @@ interface Props {
   focus: { id: string; n: number } | null;
   showAllTimers?: boolean;
   notesByZone?: Map<string, ZoneNote[]>;
+  tagsByZone?: Map<string, ZoneTag>;
+  canEdit?: boolean;
+  isAdmin?: boolean;
   hoveredNodeId: string | null;
   hoveredConnId: number | null;
   onHoverNode: (id: string | null) => void;
@@ -45,6 +60,11 @@ interface Props {
   onSelectZone: (z: Zone) => void;
   onJumpToZone: (z: Zone) => void;
   onCenterHome: () => void;
+  onSetTag?: (zoneId: string, tag: ZoneTagKind | null) => void;
+  onRemoveConn?: (connId: number, reason: DeleteReason) => void;
+  onRouteTo?: (z: Zone) => void;
+  onSetHome?: (zoneId: string) => void;
+  onQuickAddSaved?: (from: Zone) => void;
   onClearRoute?: () => void;
   onRouteAnchors?: (anchors: Map<string, Pt>) => void;
 }
@@ -76,6 +96,9 @@ export function RoadGraph({
   focus,
   showAllTimers = false,
   notesByZone,
+  tagsByZone,
+  canEdit = false,
+  isAdmin = false,
   hoveredNodeId,
   hoveredConnId,
   onHoverNode,
@@ -83,10 +106,15 @@ export function RoadGraph({
   onSelectZone,
   onJumpToZone,
   onCenterHome,
+  onSetTag,
+  onRemoveConn,
+  onRouteTo,
+  onSetHome,
+  onQuickAddSaved,
   onClearRoute,
   onRouteAnchors,
 }: Props) {
-  const { t, portalLabel, colorLabel, formatAgo, formatRemaining } = useI18n();
+  const { t, portalLabel, colorLabel, tagLabel, formatAgo, formatRemaining } = useI18n();
   const extraHubs = useMemo(
     () => (conns.length === 0 && home && zoneById.get(home)?.kind === 'road' ? [home] : []),
     [conns.length, home],
@@ -181,7 +209,29 @@ export function RoadGraph({
   const [tipPos, setTipPos] = useState<{ x: number; y: number } | null>(null);
   const [jumpQuery, setJumpQuery] = useState('');
   const [jumpOpen, setJumpOpen] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const [quickAdd, setQuickAdd] = useState<{ from: Zone | null; x: number; y: number } | null>(null);
+  const ctxRef = useRef<HTMLDivElement>(null);
   const gridId = useId();
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtxMenu(null); };
+    const onDown = (e: PointerEvent) => {
+      if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) setCtxMenu(null);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [ctxMenu]);
+
+  const localPosOf = (e: React.MouseEvent): Pt => {
+    const r = wrapRef.current?.getBoundingClientRect();
+    return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: 24, y: 60 };
+  };
 
   const svgRef = useRef<SVGSVGElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -618,9 +668,18 @@ export function RoadGraph({
         preserveAspectRatio="xMidYMid meet"
         onWheel={(e) => {
           e.preventDefault();
+          setCtxMenu(null);
           zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setQuickAdd(null);
+          const pt = localPosOf(e);
+          setCtxMenu({ kind: 'canvas', x: pt.x, y: pt.y });
+        }}
         onPointerDown={(e) => {
+          if (e.button === 2) return;
+          setCtxMenu(null);
           if (nodeDrag.current) return;
           pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
           panDrag.current = { x: e.clientX, y: e.clientY, moved: false };
@@ -719,6 +778,21 @@ export function RoadGraph({
                 className={`road-edge ${isStaticBrec ? 'static-brecilien' : ''}`}
                 onPointerEnter={() => { onHoverNode(null); onHoverConn(c.id); }}
                 onPointerLeave={() => onHoverConn(null)}
+                onContextMenu={(e) => {
+                  if (isStaticBrec) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQuickAdd(null);
+                  const pt = localPosOf(e);
+                  setCtxMenu({
+                    kind: 'edge',
+                    x: pt.x,
+                    y: pt.y,
+                    conn: c,
+                    from: zoneById.get(realZoneId(c.from)) ?? null,
+                    to: zoneById.get(realZoneId(c.to)) ?? null,
+                  });
+                }}
               >
                 {/* Wide transparent hit line for effortless hovering */}
                 <line
@@ -766,6 +840,7 @@ export function RoadGraph({
             const isRoyalRedHub = z.type === 'TUNNEL_ROYAL_RED';
             const hubFill = z.hideout ? '#e2c066' : '#d8e0ec';
             const hasNotes = (notesByZone?.get(rid)?.length ?? 0) > 0;
+            const zoneTag = tagsByZone?.get(rid) ?? null;
 
             return (
               <g
@@ -773,18 +848,46 @@ export function RoadGraph({
                 data-node-id={id}
                 data-zone-id={rid}
                 data-role={meta.role}
+                data-zone-tag={zoneTag?.tag}
                 data-road-type={isRoyalRedHub ? 'RR' : isRoyalHub ? 'R' : isStaticBrecilienNode(id) ? 'BRECILIEN' : undefined}
                 className={`rnode ${meta.role} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''}`}
                 transform={`translate(${p.x},${p.y})`}
                 onPointerEnter={() => { onHoverConn(null); onHoverNode(isStaticBrecilienNode(id) ? id : rid); }}
                 onPointerLeave={() => onHoverNode(null)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQuickAdd(null);
+                  const pt = localPosOf(e);
+                  const incidentLive = conns.filter((c) => c.id >= 0 && (c.from === rid || c.to === rid));
+                  setCtxMenu({
+                    kind: 'node',
+                    x: pt.x,
+                    y: pt.y,
+                    zone: z,
+                    soloConn: incidentLive.length === 1 ? incidentLive[0] : null,
+                  });
+                }}
                 onPointerDown={(e) => {
+                  if (e.button === 2) return;
+                  setCtxMenu(null);
                   e.stopPropagation();
                   (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
                   nodeDrag.current = { id, startClient: { x: e.clientX, y: e.clientY }, moved: false };
                 }}
               >
                 <circle className="hit" r={Math.max(12, meta.radiusPx + 6) / ppu} />
+                {zoneTag && (
+                  <circle
+                    className={`tag-ring ${zoneTag.tag}`}
+                    r={rMap * 1.95}
+                    fill="none"
+                    stroke={TAG_COLOR[zoneTag.tag]}
+                    strokeWidth={2.4}
+                    strokeDasharray={zoneTag.tag === 'rally' ? '5 3' : undefined}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
                 {isHome && <HomeRing r={rMap * 2.4} width={rMap * 0.38} opacity={1} />}
                 {meta.role === 'hub' ? (
                   <>
@@ -876,6 +979,40 @@ export function RoadGraph({
                       vectorEffect="non-scaling-stroke"
                     />
                   </>
+                )}
+                {zoneTag && (
+                  <g className="tag-pip" transform={`translate(${-rMap * 0.95},${-rMap * 0.95})`}>
+                    <circle
+                      r={rMap * 0.56}
+                      fill={TAG_COLOR[zoneTag.tag]}
+                      stroke="#14161a"
+                      strokeWidth={1.3}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {zoneTag.tag === 'danger' && (
+                      <>
+                        <line x1={0} y1={-rMap * 0.28} x2={0} y2={rMap * 0.06} stroke="#14161a" strokeWidth={1.6} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                        <circle cy={rMap * 0.24} r={rMap * 0.09} fill="#14161a" />
+                      </>
+                    )}
+                    {zoneTag.tag === 'friendly' && (
+                      <path
+                        d={`M${-rMap * 0.24} ${rMap * 0.02} L${-rMap * 0.05} ${rMap * 0.22} L${rMap * 0.27} ${-rMap * 0.2}`}
+                        fill="none"
+                        stroke="#0c1a10"
+                        strokeWidth={1.6}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    {zoneTag.tag === 'rally' && (
+                      <polygon
+                        points={`0,${-rMap * 0.3} ${rMap * 0.26},0 0,${rMap * 0.3} ${-rMap * 0.26},0`}
+                        fill="#1c1406"
+                      />
+                    )}
+                  </g>
                 )}
                 {hasNotes && (
                   <g className="note-pip" transform={`translate(${rMap * 0.92},${-rMap * 0.92})`}>
@@ -1006,8 +1143,8 @@ export function RoadGraph({
         <button onClick={tidy} title={t('tidyTip')}>{t('tidyBtn')}</button>
       </div>
 
-      {/* Hover tooltip: shows zone code (e.g. [RR-225]), type/tier, and exact remaining timers */}
-      {tooltip && tipPos && (
+      {/* Hover tooltip: shows zone code (e.g. [RR-225]), type/tier, status tag, notes, and exact remaining timers */}
+      {tooltip && tipPos && !ctxMenu && !quickAdd && (
         <div
           className="map-tooltip"
           style={{
@@ -1028,6 +1165,16 @@ export function RoadGraph({
                     ? t('mistsCityTip')
                     : t('zoneExitTip', { color: colorLabel(tooltip.zone.color) })}
               </div>
+              {(() => {
+                const zTag = tagsByZone?.get(tooltip.zone.id);
+                if (!zTag) return null;
+                return (
+                  <div className="tip-tag-row">
+                    <span className={`tag-badge ${zTag.tag}`}>{tagLabel(zTag.tag)}</span>
+                    <span className="muted small">{zTag.updatedBy} · {formatAgo(zTag.updatedAt, now)}</span>
+                  </div>
+                );
+              })()}
               {(tooltip.conns.length > 0 || tooltip.hasStaticBrecilien) && (
                 <ul className="tip-list">
                   {tooltip.hasStaticBrecilien && (
@@ -1104,6 +1251,210 @@ export function RoadGraph({
             </>
           )}
         </div>
+      )}
+
+      {/* Right-click context menu */}
+      {ctxMenu && (
+        <div
+          ref={ctxRef}
+          className="ctx-menu"
+          role="menu"
+          style={{
+            left: Math.max(8, Math.min(px.w - 236, ctxMenu.x)),
+            top: Math.max(8, Math.min(px.h - (ctxMenu.kind === 'node' ? 280 : 190), ctxMenu.y)),
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {ctxMenu.kind === 'node' && (() => {
+            const curTag = tagsByZone?.get(ctxMenu.zone.id)?.tag ?? null;
+            return (
+              <>
+                <div className="ctx-head">
+                  <strong><ZoneName zone={ctxMenu.zone} /></strong>
+                </div>
+                {canEdit && (
+                  <>
+                    <button
+                      type="button"
+                      className="ctx-item"
+                      onClick={() => {
+                        setQuickAdd({ from: ctxMenu.zone, x: ctxMenu.x, y: ctxMenu.y });
+                        setCtxMenu(null);
+                      }}
+                    >
+                      + {t('ctxAddFromHere')}
+                    </button>
+                    {onSetTag && (
+                      <div className="ctx-tags">
+                        <span className="muted small">{t('tagStatus')}</span>
+                        <div className="ctx-tag-row">
+                          {ZONE_TAGS.map((tg) => (
+                            <button
+                              key={tg}
+                              type="button"
+                              className={`tag-pill ${tg} ${curTag === tg ? 'on' : ''}`}
+                              onClick={() => {
+                                onSetTag(ctxMenu.zone.id, curTag === tg ? null : tg);
+                                setCtxMenu(null);
+                              }}
+                            >
+                              {tagLabel(tg)}
+                            </button>
+                          ))}
+                        </div>
+                        {curTag && (
+                          <button
+                            type="button"
+                            className="ctx-item muted"
+                            onClick={() => { onSetTag(ctxMenu.zone.id, null); setCtxMenu(null); }}
+                          >
+                            {t('tagClear')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {ctxMenu.soloConn && onRemoveConn && (
+                      <>
+                        <div className="ctx-sep" />
+                        <button
+                          type="button"
+                          className="ctx-item"
+                          onClick={() => { onRemoveConn(ctxMenu.soloConn!.id, 'collapsed'); setCtxMenu(null); }}
+                        >
+                          {t('ctxRemoveClosed')}
+                        </button>
+                        <button
+                          type="button"
+                          className="ctx-item warn"
+                          title={isAdmin ? t('wrongTipAdmin') : t('wrongTipEditor')}
+                          onClick={() => { onRemoveConn(ctxMenu.soloConn!.id, 'wrong'); setCtxMenu(null); }}
+                        >
+                          {t('ctxFlagWrong')}
+                        </button>
+                      </>
+                    )}
+                    <div className="ctx-sep" />
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="ctx-item"
+                  onClick={() => { onSelectZone(ctxMenu.zone); setCtxMenu(null); }}
+                >
+                  {t('ctxOpenZone')}
+                </button>
+                {onRouteTo && (
+                  <button
+                    type="button"
+                    className="ctx-item"
+                    onClick={() => { onRouteTo(ctxMenu.zone); setCtxMenu(null); }}
+                  >
+                    {t('routeHere')}
+                  </button>
+                )}
+                {onSetHome && ctxMenu.zone.id !== home && (
+                  <button
+                    type="button"
+                    className="ctx-item"
+                    onClick={() => { onSetHome(ctxMenu.zone.id); setCtxMenu(null); }}
+                  >
+                    {t('setAsMyHome')}
+                  </button>
+                )}
+              </>
+            );
+          })()}
+
+          {ctxMenu.kind === 'edge' && (
+            <>
+              <div className="ctx-head">
+                <strong>
+                  {ctxMenu.from?.name ?? ctxMenu.conn.from} ↔ {ctxMenu.to?.name ?? ctxMenu.conn.to}
+                </strong>
+                <div className="muted small">
+                  {portalLabel(ctxMenu.conn.size)} · {formatRemaining((ctxMenu.conn.expiresAt - now) / 60_000)}
+                </div>
+              </div>
+              {canEdit && onRemoveConn && (
+                <>
+                  <button
+                    type="button"
+                    className="ctx-item"
+                    onClick={() => { onRemoveConn(ctxMenu.conn.id, 'collapsed'); setCtxMenu(null); }}
+                  >
+                    {t('ctxRemoveClosed')}
+                  </button>
+                  <button
+                    type="button"
+                    className="ctx-item warn"
+                    title={isAdmin ? t('wrongTipAdmin') : t('wrongTipEditor')}
+                    onClick={() => { onRemoveConn(ctxMenu.conn.id, 'wrong'); setCtxMenu(null); }}
+                  >
+                    {t('ctxFlagWrong')}
+                  </button>
+                  <div className="ctx-sep" />
+                </>
+              )}
+              {ctxMenu.from && (
+                <button
+                  type="button"
+                  className="ctx-item"
+                  onClick={() => { onSelectZone(ctxMenu.from!); setCtxMenu(null); }}
+                >
+                  {t('ctxInspectZone', { name: ctxMenu.from.name })}
+                </button>
+              )}
+              {ctxMenu.to && (
+                <button
+                  type="button"
+                  className="ctx-item"
+                  onClick={() => { onSelectZone(ctxMenu.to!); setCtxMenu(null); }}
+                >
+                  {t('ctxInspectZone', { name: ctxMenu.to.name })}
+                </button>
+              )}
+            </>
+          )}
+
+          {ctxMenu.kind === 'canvas' && (
+            <>
+              {canEdit && (
+                <>
+                  <button
+                    type="button"
+                    className="ctx-item"
+                    onClick={() => {
+                      setQuickAdd({ from: current ?? selected ?? null, x: ctxMenu.x, y: ctxMenu.y });
+                      setCtxMenu(null);
+                    }}
+                  >
+                    + {t('ctxAddConnection')}
+                  </button>
+                  <div className="ctx-sep" />
+                </>
+              )}
+              <button type="button" className="ctx-item" onClick={() => { fitAll(); setCtxMenu(null); }}>
+                {t('fitTip')}
+              </button>
+              <button type="button" className="ctx-item" onClick={() => { tidy(); setCtxMenu(null); }}>
+                {t('tidyBtn')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Inline quick-add portal popover triggered from right-click menu */}
+      {quickAdd && canEdit && (
+        <QuickAddPopover
+          initialFrom={quickAdd.from}
+          x={quickAdd.x}
+          y={quickAdd.y}
+          bounds={px}
+          onSaved={(savedFrom) => onQuickAddSaved?.(savedFrom)}
+          onClose={() => setQuickAdd(null)}
+        />
       )}
 
       {/* Bottom row: route pill on the left, legend on the right; they stack when there isn't room for both */}

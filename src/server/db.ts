@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
-import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote } from '../shared/types';
+import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote, ZoneTag, ZoneTagKind } from '../shared/types';
 import { LOCALES } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
@@ -113,6 +113,14 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       deleted_at integer
     );
     create index if not exists zone_notes_map_zone on zone_notes(map_id, deleted_at, zone_id, created_at);
+    create table if not exists zone_tags (
+      map_id text not null references maps(id),
+      zone_id text not null,
+      tag text not null check (tag in ('rally', 'danger', 'friendly')),
+      updated_by text not null,
+      updated_at integer not null,
+      primary key (map_id, zone_id)
+    );
     create table if not exists silver_ledger (
       id integer primary key,
       map_id text not null references maps(id),
@@ -250,6 +258,15 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     createdBy: r.created_by_name ?? r.created_by,
     createdById: r.created_by,
     createdAt: r.created_at,
+  });
+  const selectTag = `select t.*, coalesce(u.discord_name, t.updated_by) updated_by_name
+                     from zone_tags t left join users u on u.id = t.updated_by`;
+  const tagRow = (r: any): ZoneTag => ({
+    zoneId: r.zone_id,
+    tag: r.tag as ZoneTagKind,
+    updatedBy: r.updated_by_name ?? r.updated_by,
+    updatedById: r.updated_by,
+    updatedAt: r.updated_at,
   });
   // A member's unpaid silver. Can be negative: if silver that was already paid out is later revoked
   // (an approved "wrong" flag), the member owes it back and new rewards fill that first.
@@ -671,6 +688,26 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       if (!isAdmin && n.created_by !== actorId) return { ok: false, forbidden: true };
       db.prepare(`update zone_notes set deleted_at=? where id=?`).run(Date.now(), id);
       return { ok: true, zoneId: n.zone_id };
+    },
+
+    listTags(mapId: string): ZoneTag[] {
+      return db
+        .prepare(`${selectTag} where t.map_id=? order by t.updated_at desc`)
+        .all(mapId)
+        .map(tagRow);
+    },
+
+    setTag(mapId: string, zoneId: string, tag: ZoneTagKind, userId: string, now = Date.now()): ZoneTag {
+      db.prepare(
+        `insert into zone_tags (map_id,zone_id,tag,updated_by,updated_at) values (?,?,?,?,?)
+         on conflict(map_id,zone_id) do update set tag=excluded.tag, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+      ).run(mapId, zoneId, tag, userId, now);
+      return tagRow(db.prepare(`${selectTag} where t.map_id=? and t.zone_id=?`).get(mapId, zoneId));
+    },
+
+    clearTag(mapId: string, zoneId: string): boolean {
+      const info = db.prepare(`delete from zone_tags where map_id=? and zone_id=?`).run(mapId, zoneId);
+      return info.changes > 0;
     },
 
     /** Credit the people whose portals a member actually routed through. */

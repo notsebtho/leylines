@@ -346,6 +346,31 @@ describe('shared zone notes', () => {
     expect(db.deleteNote('main', n2.id, 'adm', true)).toEqual({ ok: true, zoneId: 'TNL-183' });
     expect(db.listNotes('main', 'TNL-183')).toEqual([]);
   });
+
+  it('sets, replaces, lists, and clears shared zone status tags', () => {
+    const db = openDb(':memory:');
+    db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [] });
+    db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [] });
+
+    const t1 = db.setTag('main', 'TNL-183', 'rally', 'u1', 1000);
+    expect(t1).toMatchObject({ zoneId: 'TNL-183', tag: 'rally', updatedBy: 'Alice', updatedById: 'u1', updatedAt: 1000 });
+    expect(db.listTags('main')).toHaveLength(1);
+
+    // Replacing a tag on the same zone overwrites cleanly
+    const t2 = db.setTag('main', 'TNL-183', 'danger', 'u2', 2000);
+    expect(t2).toMatchObject({ zoneId: 'TNL-183', tag: 'danger', updatedBy: 'Bob', updatedById: 'u2', updatedAt: 2000 });
+    expect(db.listTags('main')).toHaveLength(1);
+
+    db.setTag('main', 'TNL-225', 'friendly', 'u1', 3000);
+    expect(db.listTags('main').map((t) => [t.zoneId, t.tag])).toEqual([
+      ['TNL-225', 'friendly'],
+      ['TNL-183', 'danger'],
+    ]);
+
+    expect(db.clearTag('main', 'TNL-183')).toBe(true);
+    expect(db.clearTag('main', 'TNL-183')).toBe(false);
+    expect(db.listTags('main')).toHaveLength(1);
+  });
 });
 
 describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {

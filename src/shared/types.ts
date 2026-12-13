@@ -106,6 +106,17 @@ export interface ZoneNote {
   createdAt: number;
 }
 
+export const ZONE_TAGS = ['rally', 'danger', 'friendly'] as const;
+export type ZoneTagKind = (typeof ZONE_TAGS)[number];
+
+export interface ZoneTag {
+  zoneId: string;
+  tag: ZoneTagKind;
+  updatedBy: string;
+  updatedById: string;
+  updatedAt: number;
+}
+
 export interface NewConnection {
   from: string;
   to: string;
