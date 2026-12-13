@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
-import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote } from '../shared/types';
+import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote } from '../shared/types';
+import { LOCALES } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
 import { isRoyalWorldZone, zoneById } from '../shared/zones';
@@ -22,6 +23,7 @@ export interface UserRecord {
   homeZone: string | null;
   flatView: boolean;
   showAllTimers: boolean;
+  locale: Locale | null;
   displayName: string;
   avatar: string | null;
   /** Only ever DISCORD_GUILD_ID (when the user is a member) — the full server list is never fetched or stored. */
@@ -183,6 +185,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   if (!userCols.some((c) => c.name === 'show_all_timers')) {
     db.exec(`alter table users add column show_all_timers integer not null default 0`);
   }
+  if (!userCols.some((c) => c.name === 'locale')) {
+    db.exec(`alter table users add column locale text`);
+  }
   const eventCols = db.prepare(`pragma table_info(events)`).all() as any[];
   if (!eventCols.some((c) => c.name === 'review_status')) {
     db.exec(`alter table events add column review_status text`);
@@ -222,6 +227,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       homeZone,
       flatView: Boolean(r.flat_view),
       showAllTimers: Boolean(r.show_all_timers),
+      locale: (LOCALES as readonly string[]).includes(r.locale) ? (r.locale as Locale) : null,
       displayName: discordName || r.username,
       avatar: (r.avatar as string | null) ?? null,
       guilds: JSON.parse(r.guilds_json || '[]'),
@@ -380,6 +386,10 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     },
     setUserShowAllTimers(id: string, showAllTimers: boolean): UserRecord | null {
       db.prepare(`update users set show_all_timers=?, updated_at=? where id=?`).run(showAllTimers ? 1 : 0, Date.now(), id);
+      return this.getUser(id);
+    },
+    setUserLocale(id: string, locale: Locale | null): UserRecord | null {
+      db.prepare(`update users set locale=?, updated_at=? where id=?`).run(locale, Date.now(), id);
       return this.getUser(id);
     },
     createSession(userId: string, ttlMs = 30 * 86_400_000): string {

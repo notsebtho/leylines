@@ -1,10 +1,11 @@
 import { HomeIcon } from './HomeRing';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, BRECILIEN_STATIC_ROAD_SET, getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
-import { formatAgo, formatMinutes, portalName } from '../shared/parse';
+import { formatMinutes } from '../shared/parse';
 import type { Connection, ZoneNote } from '../shared/types';
 import { ZoneBadge } from './ZoneBadge';
 import { ZoneName } from './ZoneName';
+import { useI18n, type I18nKey } from './i18n';
 import {
   affineToSvg,
   applyAffine,
@@ -32,17 +33,17 @@ interface Details {
 let detailsP: Promise<Record<string, Details>> | null = null;
 const loadDetails = () => (detailsP ??= import('../../data/zone-details.json').then((m) => m.default as unknown as Record<string, Details>));
 
-const LABEL: Record<SlotKind, string> = {
-  portal: 'Portal spot',
-  hideout: 'Hideout plot',
-  camp_solo: 'Green chest',
-  camp_group: 'Blue chest',
-  boss: 'Gold chest',
-  dungeon_solo: 'Solo dungeon',
-  dungeon_group: 'Group dungeon',
-  dungeon_raid: 'Raid dungeon',
-  resource: 'Resource node',
-  mists: 'Brecilien portal',
+const SLOT_LABEL_KEY: Record<SlotKind, I18nKey> = {
+  portal: 'slotPortal',
+  hideout: 'slotHideout',
+  camp_solo: 'slotCampSolo',
+  camp_group: 'slotCampGroup',
+  boss: 'slotBoss',
+  dungeon_solo: 'slotDungeonSolo',
+  dungeon_group: 'slotDungeonGroup',
+  dungeon_raid: 'slotDungeonRaid',
+  resource: 'slotResource',
+  mists: 'slotMists',
 };
 
 const KEY_ORDER: SlotKind[] = [
@@ -68,8 +69,8 @@ const RES_ICON: Record<string, string> = {
   hide: '/icons/res-hide.webp',
 };
 
-function slotTooltip(sl: Slot): string {
-  return `${LABEL[sl.k]}${sl.res && sl.res.length ? `: ${sl.res.join(', ')}` : ''}`;
+function slotTooltipText(sl: Slot, t: (k: I18nKey) => string): string {
+  return `${t(SLOT_LABEL_KEY[sl.k])}${sl.res && sl.res.length ? `: ${sl.res.join(', ')}` : ''}`;
 }
 
 function Marker({ k, res, s, active }: { k: SlotKind; res?: string[]; s: number; active?: boolean }) {
@@ -155,14 +156,16 @@ function buildKeyItems(d: Details): KeyItem[] {
 }
 
 function KeyItemBadge({ item, compact }: { item: KeyItem; compact?: boolean }) {
-  const title = `${LABEL[item.k]} ×${item.count}`;
+  const { t } = useI18n();
+  const label = t(SLOT_LABEL_KEY[item.k]);
+  const title = `${label} ×${item.count}`;
   if (item.k === 'resource' && item.resTypes.length > 0) {
     return (
       <span title={title}>
         {item.resTypes.slice(0, compact ? 2 : 4).map((rt) => RES_ICON[rt] && (
           <img key={rt} src={RES_ICON[rt]} alt={rt} width="15" height="15" />
         ))}
-        {compact ? `×${item.count}` : `${LABEL[item.k]} ×${item.count}`}
+        {compact ? `×${item.count}` : `${label} ×${item.count}`}
       </span>
     );
   }
@@ -174,7 +177,7 @@ function KeyItemBadge({ item, compact }: { item: KeyItem; compact?: boolean }) {
       ) : (
         <svg viewBox="-14 -14 28 28" width="14" height="14" aria-hidden="true"><Marker k={item.k} s={9} /></svg>
       )}
-      {compact ? `×${item.count}` : `${LABEL[item.k]} ×${item.count}`}
+      {compact ? `×${item.count}` : `${label} ×${item.count}`}
     </span>
   );
 }
@@ -191,6 +194,7 @@ function ZoneKey({ items }: { items: KeyItem[] }) {
 const IMAGE_BASE: string = (import.meta.env.VITE_ZONE_IMAGE_BASE ?? '/zones').replace(/\/$/, '');
 
 function ZonePicture({ id, d, flatView, onToggleFlatView }: { id: string; d: Details; flatView: boolean; onToggleFlatView: () => void }) {
+  const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
@@ -268,7 +272,7 @@ function ZonePicture({ id, d, flatView, onToggleFlatView }: { id: string; d: Det
           <g className="zone-markers">
             {d.slots.map((sl, i) => {
               const pt = applyAffine(matrix, sl.x, sl.y);
-              const tip = slotTooltip(sl);
+              const tip = slotTooltipText(sl, t);
               const isActive = activeIdx === i;
               return (
                 <g
@@ -299,15 +303,15 @@ function ZonePicture({ id, d, flatView, onToggleFlatView }: { id: string; d: Det
           className={`zone-view-toggle ${flatView ? 'on' : ''}`}
           aria-pressed={flatView}
           onClick={onToggleFlatView}
-          title={flatView ? 'Switch back to in-game diamond view' : 'Show top-down flat view'}
+          title={flatView ? t('flatViewTipOn') : t('flatViewTipOff')}
         >
-          Flat view
+          {t('flatView')}
         </button>
 
         {/* Top-left free corner: upright readout for hovered or clicked marker */}
         {activeSlot && (
           <div className="zone-marker-tip" role="status">
-            {slotTooltip(activeSlot)}
+            {slotTooltipText(activeSlot, t)}
           </div>
         )}
 
@@ -367,6 +371,7 @@ export function ZonePanel({
   onSetHome,
   onPick,
 }: Props) {
+  const { t, portalLabel, colorLabel, formatAgo } = useI18n();
   const [d, setD] = useState<Details | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteBusy, setNoteBusy] = useState(false);
@@ -404,22 +409,24 @@ export function ZonePanel({
         .filter(Boolean)
     : [];
   const label = zone.kind === 'road'
-    ? `Roads${codeInfo ? ` · ${codeInfo.label}` : ''}${zone.tier ? ` · T${zone.tier}` : ''}`
+    ? `${t('roadsLabel')}${codeInfo ? ` · ${codeInfo.label}` : ''}${zone.tier ? ` · T${zone.tier}` : ''}`
     : isBrecilien
-      ? 'Mists city · reachable via Deep Roads or Mists'
-      : `${zone.city ? 'City, ' : ''}${zone.color} zone`;
+      ? t('brecilienSub')
+      : zone.city
+        ? t('zoneSubCity', { color: colorLabel(zone.color) })
+        : t('zoneSubPlain', { color: colorLabel(zone.color) });
 
   return (
     <div className="entry zone-panel">
       <div>
-        <h2><span><ZoneName zone={zone} /></span>{isHome && <span className="home-tag"><HomeIcon size={13} /> Home</span>}</h2>
+        <h2><span><ZoneName zone={zone} /></span>{isHome && <span className="home-tag"><HomeIcon size={13} /> {t('homeTag')}</span>}</h2>
         <p className="muted cap">{label}</p>
       </div>
-      <button className="primary" onClick={onRouteTo}>Route here</button>
+      <button className="primary" onClick={onRouteTo}>{t('routeHere')}</button>
 
       {(notes.length > 0 || canEdit) && (
         <section className="zone-notes">
-          <h3>Notes{notes.length > 0 ? ` (${notes.length})` : ''}</h3>
+          <h3>{t('notes')}{notes.length > 0 ? ` (${notes.length})` : ''}</h3>
           {notes.length > 0 && (
             <ul className="note-list">
               {notes.map((n) => {
@@ -436,10 +443,10 @@ export function ZonePanel({
                         <button
                           type="button"
                           className="ghost note-del"
-                          title="Delete note"
+                          title={t('deleteNote')}
                           onClick={() => onDeleteNote(n.id).catch((e) => setNoteErr((e as Error).message))}
                         >
-                          Delete
+                          {t('delete')}
                         </button>
                       )}
                     </div>
@@ -464,12 +471,12 @@ export function ZonePanel({
                     submitNote();
                   }
                 }}
-                placeholder="Add shared note (e.g. hideout owner, intel)…"
+                placeholder={t('notePlaceholder')}
               />
               <div className="note-form-bar">
-                {noteErr ? <span className="err small">{noteErr}</span> : <span className="muted small">Visible to everyone on this map</span>}
+                {noteErr ? <span className="err small">{noteErr}</span> : <span className="muted small">{t('noteVisibleEveryone')}</span>}
                 <button className="secondary" type="submit" disabled={noteBusy || !noteDraft.trim()}>
-                  {noteBusy ? 'Saving…' : 'Add note'}
+                  {noteBusy ? t('saving') : t('addNote')}
                 </button>
               </div>
             </form>
@@ -481,32 +488,32 @@ export function ZonePanel({
         <>
           <ZonePicture key={zone.id} id={zone.id} d={d} flatView={flatView} onToggleFlatView={onToggleFlatView} />
           {d.resources.length > 0 && (
-            <section><h3>Resources</h3>
+            <section><h3>{t('resources')}</h3>
               <ul className="kv">{d.resources.map((r) => <li key={r.name}><span>{r.name}</span><b>{r.tiers}</b></li>)}</ul>
             </section>
           )}
           {d.mobs.length > 0 && (
-            <section><h3>Mobs</h3>
+            <section><h3>{t('mobs')}</h3>
               <ul className="kv">{d.mobs.map((m) => <li key={m.name}><span>{m.name}</span><b>{m.tiers}</b></li>)}</ul>
             </section>
           )}
         </>
-      ) : <p className="muted">Loading zone map…</p>)}
+      ) : <p className="muted">{t('loadingZoneMap')}</p>)}
 
       <section>
-        <h3>Open portals</h3>
-        {links.length === 0 && !hasStaticBrecilien && mappedBrecilienEntrances.length === 0 ? <p className="muted">None mapped.</p> : (
+        <h3>{t('openPortals')}</h3>
+        {links.length === 0 && !hasStaticBrecilien && mappedBrecilienEntrances.length === 0 ? <p className="muted">{t('noneMapped')}</p> : (
           <ul className="steps">
             {hasStaticBrecilien && brecilienZone && (
               <li key="static-brecilien">
                 <button className="link" onClick={() => onPick(brecilienZone)}><ZoneBadge zone={brecilienZone} compact /></button>
-                <small className="brec-time"> static portal (one-way)</small>
+                <small className="brec-time"> {t('staticOneWay')}</small>
               </li>
             )}
             {mappedBrecilienEntrances.map((roadZ) => (
               <li key={`in-${roadZ.id}`}>
                 <button className="link" onClick={() => onPick(roadZ)}><ZoneBadge zone={roadZ} compact /></button>
-                <small className="brec-time"> static entrance (on map)</small>
+                <small className="brec-time"> {t('staticEntranceOnMap')}</small>
               </li>
             ))}
             {links.map((c) => {
@@ -514,7 +521,7 @@ export function ZonePanel({
               return (
                 <li key={c.id}>
                   <button className="link" onClick={() => onPick(other)}><ZoneBadge zone={other} compact /></button>
-                  <small> {formatMinutes((c.expiresAt - now) / 60_000)}, {portalName(c.size).toLowerCase()}</small>
+                  <small> {formatMinutes((c.expiresAt - now) / 60_000)}, {portalLabel(c.size).toLowerCase()}</small>
                 </li>
               );
             })}
@@ -523,8 +530,8 @@ export function ZonePanel({
       </section>
       {isBrecilien && (
         <section>
-          <h3>Static Deep Road entrances ({BRECILIEN_STATIC_ROADS.length})</h3>
-          <p className="muted small">Permanent one-way portals into Brecilien:</p>
+          <h3>{t('staticBrecEntrances', { n: BRECILIEN_STATIC_ROADS.length })}</h3>
+          <p className="muted small">{t('staticBrecDesc')}</p>
           <ul className="steps">
             {BRECILIEN_STATIC_ROADS.map((id) => {
               const rz = zoneById.get(id);
@@ -538,7 +545,7 @@ export function ZonePanel({
           </ul>
         </section>
       )}
-      {!isHome && <button className="ghost wide" onClick={onSetHome}>Set as my home</button>}
+      {!isHome && <button className="ghost wide" onClick={onSetHome}>{t('setAsMyHome')}</button>}
     </div>
   );
 }

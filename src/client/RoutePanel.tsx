@@ -6,6 +6,7 @@ import { formatMinutes } from '../shared/parse';
 import { ZonePicker } from './ZonePicker';
 import { ZoneBadge } from './ZoneBadge';
 import { api } from './api';
+import { useI18n } from './i18n';
 
 interface Props {
   conns: Connection[];
@@ -21,6 +22,7 @@ interface Props {
 }
 
 export function RoutePanel({ conns, home, target, portalBind, onPortalBind, onRoute, onTakeRoute, now }: Props) {
+  const { t } = useI18n();
   const [customFrom, setCustomFrom] = useState<Zone | null | undefined>(undefined);
   const from = customFrom !== undefined ? customFrom : home;
   const [to, setTo] = useState<Zone | null>(target?.zone ?? null);
@@ -45,28 +47,35 @@ export function RoutePanel({ conns, home, target, portalBind, onPortalBind, onRo
   const portals = route?.filter((s) => s.via || s.staticPortal) ?? [];
   return (
     <div className="entry">
-      <ZonePicker label="From" value={from} onChange={(z) => setCustomFrom(z)} />
-      <ZonePicker label="To" value={to} onChange={setTo} placeholder="Anywhere: cities, zones, Roads" />
+      <ZonePicker label={t('from')} value={from} onChange={(z) => setCustomFrom(z)} />
+      <ZonePicker label={t('to')} value={to} onChange={setTo} placeholder={t('routeToPlaceholder')} />
       <label className="field">
-        <span>Portal lock</span>
+        <span>{t('portalLock')}</span>
         <select value={portalBind ?? ''} onChange={(e) => onPortalBind(e.target.value || null)}>
-          <option value="">Any (unbound)</option>
+          <option value="">{t('anyUnbound')}</option>
           {PORTAL_BINDS.map((p) => (
             <option key={p.portalId} value={p.portalId}>{p.name}</option>
           ))}
         </select>
       </label>
-      <label className="check"><input type="checkbox" checked={avoid} onChange={(e) => setAvoid(e.target.checked)} /> Prefer safer zones</label>
-      {from && to && !route && <p className="err">No route with the portals mapped right now.</p>}
+      <label className="check"><input type="checkbox" checked={avoid} onChange={(e) => setAvoid(e.target.checked)} /> {t('preferSafer')}</label>
+      {from && to && !route && <p className="err">{t('noRouteFound')}</p>}
       {route && (
         <>
-          <p className="muted">{route.length - 1} jumps, about {formatMinutes(route.at(-1)!.eta)}, {portals.length} Roads portal{portals.length === 1 ? '' : 's'}</p>
+          <p className="muted">
+            {t('routeSummary', {
+              jumps: route.length - 1,
+              eta: formatMinutes(route.at(-1)!.eta),
+              portals: portals.length,
+              portalWord: portals.length === 1 ? t('portalSingular') : t('portalPlural'),
+            })}
+          </p>
           <ol className="steps">
             {route.map((s, i) => (
               <li key={i}>
                 <ZoneBadge zone={s.zone} compact />
-                {s.via && <small> via portal, {formatMinutes((s.via.expiresAt - now) / 60_000)} left</small>}
-                {s.staticPortal && <small className="brec-time"> via static Brecilien portal</small>}
+                {s.via && <small> {t('viaPortalLeft', { left: formatMinutes((s.via.expiresAt - now) / 60_000) })}</small>}
+                {s.staticPortal && <small className="brec-time"> {t('viaStaticBrec')}</small>}
               </li>
             ))}
           </ol>
@@ -78,7 +87,7 @@ export function RoutePanel({ conns, home, target, portalBind, onPortalBind, onRo
                 onTakeRoute?.(route);
                 setTaken(true);
               }}>
-              {taken ? 'Route pinned on map' : "I'm taking this route"}
+              {taken ? t('routePinned') : t('takingRoute')}
             </button>
           )}
         </>

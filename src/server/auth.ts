@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { AccessLevel, AuthUser } from '../shared/types';
+import { LOCALES, type AccessLevel, type AuthUser, type Locale } from '../shared/types';
 import { PORTAL_BIND_IDS } from '../shared/route';
 import { zoneById } from '../shared/zones';
 import type { AccessRule, Db, UserRecord } from './db';
@@ -145,6 +145,7 @@ function toAuthUser(u: UserRecord, access: AccessLevel): AuthUser {
     homeZone: u.homeZone,
     flatView: u.flatView,
     showAllTimers: u.showAllTimers,
+    locale: u.locale,
     displayName: u.displayName,
     avatarUrl: avatarUrlOf(u),
     access,
@@ -153,7 +154,7 @@ function toAuthUser(u: UserRecord, access: AccessLevel): AuthUser {
 
 /** Users that aren't real Discord accounts: the API key, and local dev without Discord. */
 function fakeUser(id: string, name: string, access: AccessLevel): AuthUser {
-  return { id, username: id, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: name, avatarUrl: null, access };
+  return { id, username: id, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, locale: null, displayName: name, avatarUrl: null, access };
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -433,7 +434,7 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
       return { authMode: 'discord' as const, user, canRefreshRoles };
     });
 
-    app.put<{ Body: { portalBind?: string | null; homeZone?: string | null; flatView?: boolean; showAllTimers?: boolean }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
+    app.put<{ Body: { portalBind?: string | null; homeZone?: string | null; flatView?: boolean; showAllTimers?: boolean; locale?: string | null }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
       if (cfg.authMode === 'dev') return reply.code(400).send({ error: 'Discord sign-in is not enabled' });
       const current = resolveSessionUser(req);
       if (!current) return reply.code(401).send({ error: 'Sign in with Discord first' });
@@ -457,6 +458,13 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
       }
       if (req.body && 'showAllTimers' in req.body) {
         updated = db.setUserShowAllTimers(current.id, Boolean(req.body.showAllTimers));
+      }
+      if (req.body && 'locale' in req.body) {
+        const raw = req.body.locale ? String(req.body.locale).trim().toLowerCase() : null;
+        if (raw !== null && !(LOCALES as readonly string[]).includes(raw)) {
+          return reply.code(400).send({ error: `Locale must be one of: ${LOCALES.join(', ')}` });
+        }
+        updated = db.setUserLocale(current.id, raw as Locale | null);
       }
       if (!updated) return reply.code(404).send({ error: 'User not found' });
       const mapId = req.query.map || 'main';

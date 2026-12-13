@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FlagReview, SilverAuditEntry, SilverMemberBalance } from '../shared/types';
 import { zoneById } from '../shared/zones';
-import { formatAgo, formatSilver, parseSilverInput, portalName } from '../shared/parse';
+import { formatSilver, parseSilverInput } from '../shared/parse';
 import { api } from './api';
+import { useI18n } from './i18n';
 
 type AdjustAction = 'payout' | 'add' | 'deduct';
 
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
+  const { t, portalLabel, formatAgo } = useI18n();
   const [flags, setFlags] = useState<FlagReview[] | null>(null);
   const [busyFlagId, setBusyFlagId] = useState<number | null>(null);
 
@@ -108,7 +110,7 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
       setAdjNote('');
       setAdjStatus({
         ok: true,
-        text: `${selectedMember.user}: ${signedDelta > 0 ? '+' : ''}${formatSilver(signedDelta)} (balance now ${formatSilver(res.balance)})`,
+        text: `${selectedMember.user}: ${signedDelta > 0 ? '+' : ''}${formatSilver(signedDelta)} (${t('balanceNow', { bal: formatSilver(res.balance) })})`,
       });
       loadSilver();
     } catch (err) {
@@ -121,31 +123,31 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
   return (
     <div className="admin-panel">
       <section className={`flag-review ${flags && flags.length > 0 ? 'has-flags' : 'empty'}`}>
-        <h3>Flags to review{flags && flags.length > 0 ? ` (${flags.length})` : ''}</h3>
+        <h3>{t('flagsToReview')}{flags && flags.length > 0 ? ` (${flags.length})` : ''}</h3>
         {!flags ? (
-          <p className="muted small">Loading…</p>
+          <p className="muted small">{t('loading')}</p>
         ) : flags.length === 0 ? (
-          <p className="muted small">No pending wrong-entry flags.</p>
+          <p className="muted small">{t('noPendingFlags')}</p>
         ) : (
           <>
-            <p className="muted small">Wrong flags remove the portal from the map right away, but only affect accuracy &amp; silver once confirmed here.</p>
+            <p className="muted small">{t('flagsHelp')}</p>
             <ul className="flag-list">
               {flags.map((f) => {
-                const fromName = (f.from && zoneById.get(f.from)?.name) || f.from || 'Unknown';
-                const toName = (f.to && zoneById.get(f.to)?.name) || f.to || 'Unknown';
+                const fromName = (f.from && zoneById.get(f.from)?.name) || f.from || t('unknown');
+                const toName = (f.to && zoneById.get(f.to)?.name) || f.to || t('unknown');
                 const busy = busyFlagId === f.id;
                 return (
                   <li key={f.id} className="flag-item">
                     <div className="flag-conn">
                       <strong>{fromName} ↔ {toName}</strong>
-                      {f.size && <span className="muted small"> · {portalName(f.size)}</span>}
+                      {f.size && <span className="muted small"> · {portalLabel(f.size)}</span>}
                     </div>
                     <div className="muted small">
-                      Mapped by <strong>{f.createdBy}</strong> · Flagged by {f.flaggedBy} · {formatAgo(f.flaggedAt)}
+                      {t('mappedBy')} <strong>{f.createdBy}</strong> · {t('flaggedBy')} {f.flaggedBy} · {formatAgo(f.flaggedAt)}
                     </div>
                     <div className="flag-acts">
-                      <button className="ghost warn" disabled={busy} onClick={() => decideFlag(f.id, 'approve')}>Confirm wrong</button>
-                      <button className="ghost" disabled={busy} onClick={() => decideFlag(f.id, 'dismiss')}>Dismiss</button>
+                      <button className="ghost warn" disabled={busy} onClick={() => decideFlag(f.id, 'approve')}>{t('confirmWrong')}</button>
+                      <button className="ghost" disabled={busy} onClick={() => decideFlag(f.id, 'dismiss')}>{t('dismiss')}</button>
                     </div>
                   </li>
                 );
@@ -156,13 +158,13 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
       </section>
 
       <section className="admin-silver">
-        <h3>Adjust silver</h3>
+        <h3>{t('adjustSilver')}</h3>
         {members.length === 0 ? (
-          <p className="muted small">No members on this map yet.</p>
+          <p className="muted small">{t('noMembersYet')}</p>
         ) : (
           <form className="admin-silver-form" onSubmit={submitAdjust}>
             <label className="field">
-              <span>Member</span>
+              <span>{t('member')}</span>
               <select value={adjUserId} onChange={(e) => { setAdjUserId(e.target.value); setAdjStatus(null); }}>
                 {members.map((m) => (
                   <option key={m.userId} value={m.userId}>
@@ -172,25 +174,25 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
               </select>
             </label>
             <div className="seg admin-adj-seg">
-              <button type="button" className={adjAction === 'payout' ? 'on' : ''} onClick={() => setAdjAction('payout')}>Payout (-)</button>
-              <button type="button" className={adjAction === 'add' ? 'on' : ''} onClick={() => setAdjAction('add')}>Add (+)</button>
-              <button type="button" className={adjAction === 'deduct' ? 'on' : ''} onClick={() => setAdjAction('deduct')}>Deduct (-)</button>
+              <button type="button" className={adjAction === 'payout' ? 'on' : ''} onClick={() => setAdjAction('payout')}>{t('actionPayout')}</button>
+              <button type="button" className={adjAction === 'add' ? 'on' : ''} onClick={() => setAdjAction('add')}>{t('actionAdd')}</button>
+              <button type="button" className={adjAction === 'deduct' ? 'on' : ''} onClick={() => setAdjAction('deduct')}>{t('actionDeduct')}</button>
             </div>
             <div className="admin-amt-row">
               <input
                 value={adjAmount}
                 onChange={(e) => { setAdjAmount(e.target.value); setAdjStatus(null); }}
-                placeholder="Amount (e.g. 250k, 1.5m)"
-                aria-label="Silver amount"
+                placeholder={t('amountPlaceholder')}
+                aria-label={t('amountAria')}
               />
               {adjAction !== 'add' && selectedMember && selectedMember.balance > 0 && (
                 <button
                   type="button"
                   className="ghost"
                   onClick={() => { setAdjAmount(String(selectedMember.balance)); setAdjStatus(null); }}
-                  title={`Fill full balance (${selectedMember.balance.toLocaleString()})`}
+                  title={t('fullBtnTip', { amount: selectedMember.balance.toLocaleString() })}
                 >
-                  Full ({formatSilver(selectedMember.balance)})
+                  {t('fullBtn', { amount: formatSilver(selectedMember.balance) })}
                 </button>
               )}
             </div>
@@ -198,27 +200,27 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
               value={adjNote}
               maxLength={200}
               onChange={(e) => { setAdjNote(e.target.value); setAdjStatus(null); }}
-              placeholder={adjAction === 'payout' ? 'Note (optional, default: In-game payout)' : 'Reason (required for audit trail)'}
-              aria-label="Reason or note"
+              placeholder={adjAction === 'payout' ? t('notePayoutPlaceholder') : t('noteAdjustPlaceholder')}
+              aria-label={t('noteAria')}
             />
             {selectedMember && previewBalance !== null && (
               <div className={`small ${previewBalance < 0 ? 'err' : 'muted'}`}>
                 {previewBalance < 0
-                  ? `Exceeds current balance (${selectedMember.balance.toLocaleString()} silver)`
+                  ? t('exceedsBalance', { bal: selectedMember.balance.toLocaleString() })
                   : `${selectedMember.user}: ${formatSilver(selectedMember.balance)} → ${formatSilver(previewBalance)} (${signedDelta! > 0 ? '+' : ''}${formatSilver(signedDelta!)})`}
               </div>
             )}
             <button className="secondary" type="submit" disabled={!canSubmitAdjust}>
-              {adjBusy ? 'Saving…' : adjAction === 'payout' ? 'Record payout' : adjAction === 'add' ? 'Add silver' : 'Deduct silver'}
+              {adjBusy ? t('saving') : adjAction === 'payout' ? t('recordPayout') : adjAction === 'add' ? t('addSilver') : t('deductSilver')}
             </button>
             {adjStatus && <div className={`small ${adjStatus.ok ? 'ok' : 'err'}`}>{adjStatus.text}</div>}
           </form>
         )}
 
         <div className="audit-wrap">
-          <h4>Audit trail</h4>
+          <h4>{t('auditTrail')}</h4>
           {audit.length === 0 ? (
-            <p className="muted small">No payouts or adjustments recorded yet.</p>
+            <p className="muted small">{t('noAuditYet')}</p>
           ) : (
             <ul className="audit-list">
               {audit.map((a) => (
@@ -228,11 +230,11 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
                       {a.amount > 0 ? '+' : ''}{formatSilver(a.amount)}
                     </span>
                     <strong>{a.user}</strong>
-                    <span className="audit-tag">{a.kind === 'payout' ? 'Payout' : 'Adjust'}</span>
+                    <span className="audit-tag">{a.kind === 'payout' ? t('tagPayout') : t('tagAdjust')}</span>
                   </div>
                   {a.note && <div className="audit-note">{a.note}</div>}
                   <div className="muted small">
-                    by {a.actor} · <time title={new Date(a.createdAt).toLocaleString()}>{formatAgo(a.createdAt)}</time>
+                    {t('byActor', { actor: a.actor })} · <time title={new Date(a.createdAt).toLocaleString()}>{formatAgo(a.createdAt)}</time>
                   </div>
                 </li>
               ))}

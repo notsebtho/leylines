@@ -22,11 +22,11 @@ import {
   type RoadLayoutState,
 } from './roadLayout';
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
-import { COLOR_7, COLOR_20, formatExactRemaining, getEdgeVisual, WARN_MINUTES } from './edgeStyle';
-import { formatAgo, portalName } from '../shared/parse';
+import { COLOR_7, COLOR_20, getEdgeVisual, WARN_MINUTES } from './edgeStyle';
 import { BlackMarketRoadGlyph, CITY_MARKERS, CityGlyph, RoyalRoadGlyph } from './RoyalCityIcon';
 import { ZoneName } from './ZoneName';
 import { HomeIcon, HomeRing } from './HomeRing';
+import { useI18n } from './i18n';
 
 interface Props {
   conns: Connection[];
@@ -86,6 +86,7 @@ export function RoadGraph({
   onClearRoute,
   onRouteAnchors,
 }: Props) {
+  const { t, portalLabel, colorLabel, formatAgo, formatRemaining } = useI18n();
   const extraHubs = useMemo(
     () => (conns.length === 0 && home && zoneById.get(home)?.kind === 'road' ? [home] : []),
     [conns.length, home],
@@ -565,7 +566,7 @@ export function RoadGraph({
       const b = toScreen(pb);
       if (Math.hypot(b.x - a.x, b.y - a.y) < 36) continue;
       const minsLeft = (c.expiresAt - now) / 60_000;
-      const text = formatExactRemaining(minsLeft);
+      const text = formatRemaining(minsLeft);
       const w = 16 + text.length * 6.4;
       const h = 18;
       for (const t of [0.5, 0.36, 0.64, 0.24, 0.76]) {
@@ -952,7 +953,7 @@ export function RoadGraph({
       {/* Empty state */}
       {conns.length === 0 && (
         <div className="empty-overlay">
-          <p className="muted">No open portals mapped yet. Add one on the left to start building the road graph.</p>
+          <p className="muted">{t('emptyMap')}</p>
         </div>
       )}
 
@@ -962,8 +963,8 @@ export function RoadGraph({
           <input
             type="search"
             value={jumpQuery}
-            placeholder="Jump to zone…"
-            aria-label="Jump to zone"
+            placeholder={t('jumpToZone')}
+            aria-label={t('jumpToZone')}
             onFocus={() => setJumpOpen(true)}
             onBlur={() => setTimeout(() => setJumpOpen(false), 140)}
             onChange={(e) => { setJumpQuery(e.target.value); setJumpOpen(true); }}
@@ -991,15 +992,15 @@ export function RoadGraph({
                   }}
                 >
                   <span>{z.name}</span>
-                  <small className="muted">{layout.pos.has(z.id) ? 'on map' : z.kind === 'road' ? (z.tier ? `T${z.tier}` : 'Roads') : z.color}</small>
+                  <small className="muted">{layout.pos.has(z.id) ? t('onMap') : z.kind === 'road' ? (z.tier ? `T${z.tier}` : t('roadsLabel')) : colorLabel(z.color)}</small>
                 </li>
               ))}
             </ul>
           )}
         </div>
-        {home && <button className="home-btn" onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}><HomeIcon size={15} /> Home</button>}
-        <button onClick={fitAll} title="Fit whole road graph">Fit</button>
-        <button onClick={tidy} title="Redo the layout from scratch (also clears zones you dragged)">Tidy</button>
+        {home && <button className="home-btn" onClick={onCenterHome} title={t('centerOnZone', { name: zoneById.get(home)?.name ?? t('homeBtn') })}><HomeIcon size={15} /> {t('homeBtn')}</button>}
+        <button onClick={fitAll} title={t('fitTip')}>{t('fitBtn')}</button>
+        <button onClick={tidy} title={t('tidyTip')}>{t('tidyBtn')}</button>
       </div>
 
       {/* Hover tooltip: shows zone code (e.g. [RR-225]), type/tier, and exact remaining timers */}
@@ -1019,10 +1020,10 @@ export function RoadGraph({
               </div>
               <div className="muted small cap">
                 {tooltip.zone.kind === 'road'
-                  ? `Road hub${getZoneCodeInfo(tooltip.zone) ? ` · ${getZoneCodeInfo(tooltip.zone)!.label}` : ''}`
+                  ? `${t('roadHub')}${getZoneCodeInfo(tooltip.zone) ? ` · ${getZoneCodeInfo(tooltip.zone)!.label}` : ''}`
                   : tooltip.zone.id === BRECILIEN_ID
-                    ? 'Mists city · static Deep Road portal'
-                    : `${tooltip.zone.color} zone exit`}
+                    ? t('mistsCityTip')
+                    : t('zoneExitTip', { color: colorLabel(tooltip.zone.color) })}
               </div>
               {(tooltip.conns.length > 0 || tooltip.hasStaticBrecilien) && (
                 <ul className="tip-list">
@@ -1030,7 +1031,7 @@ export function RoadGraph({
                     <li>
                       <i className="dot-sz brec" />
                       <span>Brecilien</span>
-                      <b className="brec-time">static</b>
+                      <b className="brec-time">{t('staticWord')}</b>
                     </li>
                   )}
                   {tooltip.conns.slice(0, 8).map((c) => {
@@ -1040,11 +1041,11 @@ export function RoadGraph({
                       <li key={c.id}>
                         <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
                         <span>{other ? <ZoneName zone={other} /> : '?'}</span>
-                        <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
+                        <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatRemaining(left)}</b>
                       </li>
                     );
                   })}
-                  {tooltip.conns.length > 8 && <li className="muted">+{tooltip.conns.length - 8} more…</li>}
+                  {tooltip.conns.length > 8 && <li className="muted">{t('moreItems', { n: tooltip.conns.length - 8 })}</li>}
                 </ul>
               )}
               {(() => {
@@ -1058,7 +1059,11 @@ export function RoadGraph({
                         <div className="muted small">{n.createdBy} · {formatAgo(n.createdAt, now)}</div>
                       </div>
                     ))}
-                    {zNotes.length > 2 && <div className="muted small">+{zNotes.length - 2} more note{zNotes.length - 2 === 1 ? '' : 's'}…</div>}
+                    {zNotes.length > 2 && (
+                      <div className="muted small">
+                        {t('moreNotes', { n: zNotes.length - 2, word: zNotes.length - 2 === 1 ? t('noteSingular') : t('notePlural') })}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -1074,23 +1079,23 @@ export function RoadGraph({
                 <>
                   <div className="tip-meta">
                     <i className="dot-sz brec" />
-                    <span>Static portal</span>
+                    <span>{t('staticPortal')}</span>
                     <span>·</span>
-                    <b className="brec-time">permanent (one-way)</b>
+                    <b className="brec-time">{t('permanentOneWay')}</b>
                   </div>
-                  <div className="muted small">Always connects to Brecilien</div>
+                  <div className="muted small">{t('alwaysConnectsBrec')}</div>
                 </>
               ) : (
                 <>
                   <div className="tip-meta">
                     <i className={`dot-sz ${tooltip.conn.size === 20 ? 's20' : 's7'}`} />
-                    <span>{portalName(tooltip.conn.size)} ({tooltip.conn.size} charges)</span>
+                    <span>{t('chargesFormat', { portal: portalLabel(tooltip.conn.size), n: tooltip.conn.size })}</span>
                     <span>·</span>
                     <b className={(tooltip.conn.expiresAt - now) / 60_000 < WARN_MINUTES ? 'warn-time' : ''}>
-                      {formatExactRemaining((tooltip.conn.expiresAt - now) / 60_000)}
+                      {formatRemaining((tooltip.conn.expiresAt - now) / 60_000)}
                     </b>
                   </div>
-                  <div className="muted small">Mapped by {tooltip.conn.createdBy}</div>
+                  <div className="muted small">{t('mappedByLine', { user: tooltip.conn.createdBy })}</div>
                 </>
               )}
             </>
@@ -1103,26 +1108,26 @@ export function RoadGraph({
         <div className="route-pill">
           <span className="route-pill-dot" />
           <span>{route[0].zone.name} → {route[route.length - 1].zone.name}</span>
-          <small className="muted">{route.length - 1} jumps</small>
-          {onClearRoute && <button onClick={onClearRoute} title="Clear active route" aria-label="Clear route">✕</button>}
+          <small className="muted">{t('jumpsShort', { n: route.length - 1 })}</small>
+          {onClearRoute && <button onClick={onClearRoute} title={t('clearRouteTip')} aria-label={t('clearRouteTip')}>✕</button>}
         </div>
       )}
 
       {/* Legend: portal type by color, time left by line style, then node shapes */}
       <div className="legend">
-        <span><i className="lg s7" />Blue</span>
-        <span><i className="lg s20" />Gold</span>
+        <span><i className="lg s7" />{t('portalBlue')}</span>
+        <span><i className="lg s20" />{t('portalGold')}</span>
         <span><i className="lg soft-lg" />&lt;4h</span>
         <span><i className="lg warn-lg" />&lt;2h</span>
-        <span><HomeIcon size={13} />Home</span>
-        <span><i className="sq hub-sq" />Hub</span>
-        <span title="Royal road: links to the Royal continent">
-          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><RoyalRoadGlyph r={8.5} /></svg>Royal
+        <span><HomeIcon size={13} />{t('legendHome')}</span>
+        <span><i className="sq hub-sq" />{t('legendHub')}</span>
+        <span title={t('legendRoyalTip')}>
+          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><RoyalRoadGlyph r={8.5} /></svg>{t('legendRoyal')}
         </span>
-        <span title="Royal red road: links to Caerleon (Black Market)">
+        <span title={t('legendCaerleonTip')}>
           <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><BlackMarketRoadGlyph r={8.5} /></svg>Caerleon
         </span>
-        <span><i className="dot exit-dot" />Exit</span>
+        <span><i className="dot exit-dot" />{t('legendExit')}</span>
       </div>
     </div>
   );

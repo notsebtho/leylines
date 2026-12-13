@@ -5,9 +5,10 @@ import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import { computeReachableFromHome } from '../shared/reachability';
 import { worldPos, type Pt } from './layout';
-import { COLOR_20, COLOR_7, COLOR_WARN, formatExactRemaining, WARN_MINUTES } from './edgeStyle';
-import { CITY_KIND_LABEL, CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
+import { COLOR_20, COLOR_7, COLOR_WARN, WARN_MINUTES } from './edgeStyle';
+import { CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
 import { ZoneName } from './ZoneName';
+import { useI18n } from './i18n';
 
 interface Props {
   conns: Connection[];
@@ -76,6 +77,7 @@ export function ContinentPanel({
   onSelectZone,
   onRouteAnchors,
 }: Props) {
+  const { t, colorLabel, cityKindLabel, formatRemaining } = useI18n();
   const [showLinks, setShowLinks] = useState(true);
   const [view, setView] = useState(DEFAULT_VIEW);
   const [px, setPx] = useState({ w: 360, h: 700 });
@@ -259,16 +261,16 @@ export function ContinentPanel({
         <span
           className="panel-b-title"
           title={showingSelectedChain && selected
-            ? `Showing exits connected to ${zoneById.get(reach.homeId)?.name ?? reach.homeId} + ${selected.name}'s chain`
-            : `Showing exits connected to ${zoneById.get(reach.homeId)?.name ?? reach.homeId}`}
+            ? t('continentShowingPlusTip', { home: zoneById.get(reach.homeId)?.name ?? reach.homeId, zone: selected.name })
+            : t('continentShowingTip', { home: zoneById.get(reach.homeId)?.name ?? reach.homeId })}
         >
-          Continent · {exits.size} exits{showingSelectedChain && selected ? ` (+ ${selected.name})` : ''}
+          {t('continentHeader', { n: exits.size })}{showingSelectedChain && selected ? ` (+ ${selected.name})` : ''}
         </span>
         <div className="panel-b-actions">
-          <button className={showLinks ? 'on' : ''} onClick={() => setShowLinks((s) => !s)} title="Toggle world links">
-            Links
+          <button className={showLinks ? 'on' : ''} onClick={() => setShowLinks((s) => !s)} title={t('linksTip')}>
+            {t('linksBtn')}
           </button>
-          <button onClick={() => setView(DEFAULT_VIEW)} title="Reset continent zoom">Fit</button>
+          <button onClick={() => setView(DEFAULT_VIEW)} title={t('resetContinentTip')}>{t('fitBtn')}</button>
         </div>
       </div>
 
@@ -462,7 +464,7 @@ export function ContinentPanel({
       {/* Hint when home isn't connected to any mapped road and no selected chain has exits */}
       {!reach.homeConnected && exits.size === 0 && (
         <div className="continent-hint" role="status">
-          Home ({zoneById.get(reach.homeId)?.name ?? reach.homeId}) isn&apos;t connected to any mapped road
+          {t('homeNotConnected', { name: zoneById.get(reach.homeId)?.name ?? reach.homeId })}
         </div>
       )}
 
@@ -481,8 +483,8 @@ export function ContinentPanel({
                 <strong>{hoveredExit.zone.name}</strong>
                 <span className="tip-code cap">
                   {CITY_MARKERS.has(hoveredExit.zone.id)
-                    ? CITY_KIND_LABEL[CITY_MARKERS.get(hoveredExit.zone.id)!.kind]
-                    : hoveredExit.zone.color}
+                    ? cityKindLabel(CITY_MARKERS.get(hoveredExit.zone.id)!.kind)
+                    : colorLabel(hoveredExit.zone.color)}
                 </span>
               </div>
               <ul className="tip-list">
@@ -492,8 +494,8 @@ export function ContinentPanel({
                   return (
                     <li key={c.id}>
                       <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
-                      <span>via {hub ? <ZoneName zone={hub} /> : '?'}</span>
-                      <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
+                      <span>{t('viaHub')} {hub ? <ZoneName zone={hub} /> : '?'}</span>
+                      <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatRemaining(left)}</b>
                     </li>
                   );
                 })}
@@ -503,9 +505,9 @@ export function ContinentPanel({
             <>
               <div className="tip-head">
                 <strong>{hoveredCity.name}</strong>
-                <span className="tip-code">{CITY_KIND_LABEL[CITY_MARKERS.get(hoveredCity.id)!.kind]}</span>
+                <span className="tip-code">{cityKindLabel(CITY_MARKERS.get(hoveredCity.id)!.kind)}</span>
               </div>
-              <div className="muted small">Click to open zone or route here</div>
+              <div className="muted small">{t('clickToOpenZone')}</div>
             </>
           )}
         </div>

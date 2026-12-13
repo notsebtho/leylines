@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Zone } from '../shared/zones';
-import { DEFAULT_SIZE, SIZES, formatMinutes, formatSilver, parseLine, parseTime, portalName, type PortalSize } from '../shared/parse';
+import { DEFAULT_SIZE, SIZES, formatMinutes, formatSilver, parseLine, parseTime, type PortalSize } from '../shared/parse';
 import { api } from './api';
+import { useI18n } from './i18n';
 import { ZonePicker } from './ZonePicker';
 import { ZoneBadge } from './ZoneBadge';
 
@@ -13,26 +14,27 @@ interface Props {
   setFrom: (z: Zone | null) => void;
 }
 
-const RESULT_TEXT = {
-  added: 'Added',
-  unchanged: 'Already mapped',
-  corrected: 'Updated',
-};
+const RESULT_KEY = {
+  added: 'resAdded',
+  unchanged: 'resUnchanged',
+  corrected: 'resCorrected',
+} as const;
 
 /** Shared save: keep From on the zone you mapped from so multiple portals from the same map can be entered back-to-back. */
 function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
+  const { t, portalLabel } = useI18n();
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const save = async (to: Zone, minutes: number, size: PortalSize, seenAgo: number, fromOverride?: Zone) => {
     const src = fromOverride ?? from;
-    if (!src) { setStatus({ ok: false, text: 'Pick where you are (From) first' }); return false; }
+    if (!src) { setStatus({ ok: false, text: t('pickFromFirst') }); return false; }
     setBusy(true);
     try {
       const r = await api.add({ from: src.id, to: to.id, size, minutesLeft: minutes, seenMinutesAgo: seenAgo });
       const bonusNote = r.silverEarned && r.silverEarned > 0
-        ? ` · +${formatSilver(r.silverEarned)} silver${r.royalBonus ? ' (500k Royal bonus!)' : ''}`
+        ? ` · +${formatSilver(r.silverEarned)} ${t('silverWord')}${r.royalBonus ? ` (${t('royalBonusTag')})` : ''}`
         : '';
-      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, ${portalName(size).toLowerCase()}${bonusNote}` });
+      setStatus({ ok: true, text: `${t(RESULT_KEY[r.result])}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, ${portalLabel(size).toLowerCase()}${bonusNote}` });
       setFrom(src);
       return true;
     } catch (e) {
@@ -46,12 +48,13 @@ function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
 }
 
 function SeenAgo({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const { t } = useI18n();
   return (
     <label className="field seen">
-      <span>Read the timer</span>
+      <span>{t('readTimer')}</span>
       <select value={value} onChange={(e) => onChange(+e.target.value)}>
-        <option value={0}>just now</option>
-        {[1, 2, 3, 5, 10].map((m) => <option key={m} value={m}>{m} min ago</option>)}
+        <option value={0}>{t('justNow')}</option>
+        {[1, 2, 3, 5, 10].map((m) => <option key={m} value={m}>{t('minAgo', { m })}</option>)}
       </select>
     </label>
   );
@@ -72,8 +75,9 @@ function parseTimeField(v: string): number | null {
 }
 
 export function SizeToggle({ value, onChange }: { value: PortalSize; onChange: (s: PortalSize) => void }) {
+  const { t, portalLabel } = useI18n();
   return (
-    <div className="seg size-seg" role="radiogroup" aria-label="Portal type">
+    <div className="seg size-seg" role="radiogroup" aria-label={t('portalType')}>
       {SIZES.map((s) => (
         <button
           type="button"
@@ -83,7 +87,7 @@ export function SizeToggle({ value, onChange }: { value: PortalSize; onChange: (
           className={`${s === value ? 'on' : ''} ${s === 20 ? 'gold' : 'blue'}`}
           onClick={() => onChange(s)}
         >
-          <b>{portalName(s)}</b>
+          <b>{portalLabel(s)}</b>
           <small>{s}</small>
         </button>
       ))}
@@ -92,6 +96,7 @@ export function SizeToggle({ value, onChange }: { value: PortalSize; onChange: (
 }
 
 function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
+  const { t } = useI18n();
   const [to, setTo] = useState<Zone | null>(null);
   const [time, setTime] = useState('');
   const [size, setSize] = useState<PortalSize>(() => {
@@ -129,10 +134,10 @@ function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
 
   return (
     <form className="entry" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <ZonePicker ref={fromRef} label="From" value={from} onChange={setFrom} placeholder="Where you are" onPicked={() => toRef.current?.focus()} />
-      <ZonePicker ref={toRef} label="To" value={to} onChange={setTo} placeholder="Type 2–3 letters" onPicked={() => timeRef.current?.focus()} />
+      <ZonePicker ref={fromRef} label={t('from')} value={from} onChange={setFrom} placeholder={t('whereYouAre')} onPicked={() => toRef.current?.focus()} />
+      <ZonePicker ref={toRef} label={t('to')} value={to} onChange={setTo} placeholder={t('typeLetters')} onPicked={() => timeRef.current?.focus()} />
       <div className="row">
-        <label className="field"><span>Time left</span>
+        <label className="field"><span>{t('timeLeft')}</span>
           <input
             ref={timeRef}
             inputMode="numeric"
@@ -143,21 +148,22 @@ function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
             aria-describedby="time-hint"
           />
           <small id="time-hint" className={`hint ${time && minutes === null ? 'err' : ''}`}>
-            {time ? (minutes !== null ? formatMinutes(minutes) : 'Try 4:12 or 412') : '\u00a0'}
+            {time ? (minutes !== null ? formatMinutes(minutes) : t('timeHintErr')) : '\u00a0'}
           </small>
         </label>
-        <div className="field"><span>Portal</span>
+        <div className="field"><span>{t('portal')}</span>
           <SizeToggle value={size} onChange={setSize} />
         </div>
       </div>
       <SeenAgo value={seen} onChange={setSeen} />
-      <button className="primary" disabled={busy || !to || !from || !minutes}>Save portal</button>
+      <button className="primary" disabled={busy || !to || !from || !minutes}>{t('savePortal')}</button>
       {status && <p className={status.ok ? 'ok' : 'err'}>{status.text}</p>}
     </form>
   );
 }
 
 function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
+  const { t, portalLabel } = useI18n();
   const [line, setLine] = useState('');
   const [seen, setSeen] = useState(0);
   const p = useMemo(() => parseLine(line), [line]);
@@ -173,9 +179,9 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
         if (await save(p.to, p.minutes, p.size, seen, p.from)) { setLine(''); setSeen(0); }
       }}
     >
-      <div className="from-line">From {src ? <ZoneBadge zone={src} compact /> : <em>type "zone &gt;" first, or pick on the map</em>}</div>
+      <div className="from-line">{t('from')} {src ? <ZoneBadge zone={src} compact /> : <em>{t('lineFromEmpty')}</em>}</div>
       <label className="field">
-        <span>Zone, time left, g for gold (blue if left out)</span>
+        <span>{t('lineFieldLabel')}</span>
         <input
           autoFocus
           autoComplete="off"
@@ -191,15 +197,15 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
         <div className="preview">
           {p.to ? <>→ <ZoneBadge zone={p.to} compact /></> : null}
           {p.minutes !== null && <span>{formatMinutes(p.minutes)}</span>}
-          <span className={`size-tag ${p.size === 20 ? 'gold' : 'blue'}`}>{portalName(p.size)}</span>
+          <span className={`size-tag ${p.size === 20 ? 'gold' : 'blue'}`}>{portalLabel(p.size)}</span>
           {p.toOptions.length > 1 && (
-            <div className="alts">also: {p.toOptions.slice(1, 4).map((z) => z.name).join(', ')}</div>
+            <div className="alts">{t('lineAlso')} {p.toOptions.slice(1, 4).map((z) => z.name).join(', ')}</div>
           )}
           {p.error && <div className="err">{p.error}</div>}
         </div>
       )}
       <SeenAgo value={seen} onChange={setSeen} />
-      <button className="primary" disabled={busy || !!p.error || !src}>Save (Enter)</button>
+      <button className="primary" disabled={busy || !!p.error || !src}>{t('saveEnter')}</button>
       {status && <p className={status.ok ? 'ok' : 'err'}>{status.text}</p>}
     </form>
   );

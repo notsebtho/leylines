@@ -14,6 +14,8 @@ export interface Connection {
 export type EventKind = 'add' | 'correct' | 'delete' | 'flag';
 export type DeleteReason = 'collapsed' | 'wrong' | 'mine';
 export type AccessLevel = 'none' | 'view' | 'edit' | 'admin';
+export const LOCALES = ['en', 'es', 'pt'] as const;
+export type Locale = (typeof LOCALES)[number];
 
 export interface AuthUser {
   id: string;
@@ -23,6 +25,7 @@ export interface AuthUser {
   homeZone: string | null;
   flatView: boolean;
   showAllTimers: boolean;
+  locale: Locale | null;
   displayName: string;
   avatarUrl: string | null;
   access: AccessLevel;

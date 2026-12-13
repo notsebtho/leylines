@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
-import type { AuthStatus, Connection, ZoneNote } from '../shared/types';
+import { LOCALES, type AuthStatus, type Connection, type Locale, type ZoneNote } from '../shared/types';
 import { PORTAL_BIND_IDS, PORTAL_BINDS, type RouteStep } from '../shared/route';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
-import { formatMinutes, portalName } from '../shared/parse';
+import { formatMinutes } from '../shared/parse';
 import type { Pt } from './layout';
 import { api, getUser } from './api';
+import { detectBrowserLocale, I18nContext, LOCALE_NAMES, makeI18n, type I18nKey } from './i18n';
 import { Entry, type EntryMode } from './Entry';
 import { RoadGraph } from './RoadGraph';
 import { ContinentPanel } from './ContinentPanel';
@@ -24,7 +25,7 @@ const store = {
 };
 
 type Tab = 'add' | 'map' | 'route' | 'zone' | 'stats' | 'admin' | 'settings';
-const TAB_LABEL: Record<Tab, string> = { add: 'Add', map: 'Map', route: 'Route', zone: 'Zone', stats: 'Stats', admin: 'Admin', settings: 'Settings' };
+const TAB_KEY: Record<Tab, I18nKey> = { add: 'tabAdd', map: 'tabMap', route: 'tabRoute', zone: 'tabZone', stats: 'tabStats', admin: 'tabAdmin', settings: 'tabSettings' };
 const TAB_ICON: Record<Tab, string> = {
   add: 'M12 5v14M5 12h14',
   map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
@@ -50,7 +51,18 @@ function usePhone() {
 export function Mark({ size = 22 }: { size?: number }) {
   return <img className="mark" src="/icon.svg" width={size} height={size} alt="" />;
 }
-const ACCESS_LABEL = { none: 'No access', view: 'Viewer', edit: 'Editor', admin: 'Admin' } as const;
+
+function LangSwitcher({ locale, onChange }: { locale: Locale; onChange: (l: Locale) => void }) {
+  return (
+    <div className="lang-pills" role="group" aria-label="Language">
+      {LOCALES.map((loc) => (
+        <button key={loc} type="button" className={loc === locale ? 'on' : ''} onClick={() => onChange(loc)}>
+          {LOCALE_NAMES[loc]}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function DiscordIcon() {
   return (
@@ -96,6 +108,10 @@ export function App() {
   });
   const [flatView, setFlatViewState] = useState<boolean>(() => store.get('rm.flatView') === '1');
   const [showAllTimers, setShowAllTimersState] = useState<boolean>(() => store.get('rm.showAllTimers') === '1');
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    const saved = store.get('rm.locale');
+    return saved && (LOCALES as readonly string[]).includes(saved) ? (saved as Locale) : detectBrowserLocale();
+  });
   const [pendingFlags, setPendingFlags] = useState(0);
   const [adminMemberId, setAdminMemberId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
@@ -155,6 +171,10 @@ export function App() {
         const sat = Boolean(res.user.showAllTimers);
         setShowAllTimersState(sat);
         store.set('rm.showAllTimers', sat ? '1' : '0');
+      }
+      if (res.user.locale && (LOCALES as readonly string[]).includes(res.user.locale)) {
+        setLocaleState(res.user.locale);
+        store.set('rm.locale', res.user.locale);
       }
     }
     if (isInitial) {
@@ -277,6 +297,23 @@ export function App() {
     }
   };
 
+  const saveLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+    store.set('rm.locale', next);
+    if (auth?.authMode === 'discord' && auth.user) {
+      api.updateMe({ locale: next })
+        .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
+        .catch((e) => alertLine(e));
+    }
+  }, [auth?.authMode, auth?.user]);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  const i18n = useMemo(() => makeI18n(locale, saveLocale), [locale, saveLocale]);
+  const { t, portalLabel, accessLabel } = i18n;
+
   const activeRoute = tab === 'route' ? (route ?? takenRoute) : takenRoute;
 
   // Cross-split bridge curves connecting each route portal exit between Panel A and Panel B
@@ -338,55 +375,61 @@ export function App() {
 
   if (!auth) {
     return (
-      <div className="auth-screen">
-        <div className="auth-card">
-          <h1><Mark /> Leylines</h1>
-          <p className="muted">Loading…</p>
+      <I18nContext.Provider value={i18n}>
+        <div className="auth-screen">
+          <div className="auth-card">
+            <h1><Mark /> Leylines</h1>
+            <p className="muted">{t('loading')}</p>
+          </div>
         </div>
-      </div>
+      </I18nContext.Provider>
     );
   }
 
   if (auth.authMode === 'discord' && !auth.user) {
     return (
-      <div className="auth-screen">
-        <div className="auth-card">
-          <h1><Mark /> Leylines</h1>
-          <p className="muted">Roads of Avalon mapper. Sign in with Discord to access the map.</p>
-          {authError && <p className="err">{authError}</p>}
-          <a className="discord-btn" href="/api/auth/discord">
-            <DiscordIcon /> Sign in with Discord
-          </a>
+      <I18nContext.Provider value={i18n}>
+        <div className="auth-screen">
+          <div className="auth-card">
+            <h1><Mark /> Leylines</h1>
+            <p className="muted">{t('signInBlurb')}</p>
+            {authError && <p className="err">{authError}</p>}
+            <a className="discord-btn" href="/api/auth/discord">
+              <DiscordIcon /> {t('signInDiscord')}
+            </a>
+            <LangSwitcher locale={locale} onChange={saveLocale} />
+          </div>
         </div>
-      </div>
+      </I18nContext.Provider>
     );
   }
 
   if (auth.authMode === 'discord' && auth.user && auth.user.access === 'none') {
     return (
-      <div className="auth-screen">
-        <div className="auth-card">
-          <h1><Mark /> Leylines</h1>
-          <div className="profile-card">
-            {auth.user.avatarUrl
-              ? <img className="avatar" src={auth.user.avatarUrl} alt="" />
-              : <span className="avatar fallback">{auth.user.displayName.slice(0, 1).toUpperCase()}</span>}
-            <div>
-              <strong>{auth.user.displayName}</strong>
-              <div className="muted small">@{auth.user.username}</div>
+      <I18nContext.Provider value={i18n}>
+        <div className="auth-screen">
+          <div className="auth-card">
+            <h1><Mark /> Leylines</h1>
+            <div className="profile-card">
+              {auth.user.avatarUrl
+                ? <img className="avatar" src={auth.user.avatarUrl} alt="" />
+                : <span className="avatar fallback">{auth.user.displayName.slice(0, 1).toUpperCase()}</span>}
+              <div>
+                <strong>{auth.user.displayName}</strong>
+                <div className="muted small">@{auth.user.username}</div>
+              </div>
             </div>
-          </div>
-          <p className="muted">
-            You're signed in, but this Discord account doesn't have access to this map yet. Once you have the required role in Discord, switch back to this tab or click Check again (no need to re-login).
-          </p>
-          <div className="row">
-            <button className="discord-btn" disabled={checkingAccess} onClick={checkAccessNow}>
-              {checkingAccess ? 'Checking…' : 'Check again'}
-            </button>
-            <button className="secondary" onClick={logout}>Sign out</button>
+            <p className="muted">{t('noAccessBlurb')}</p>
+            <div className="row">
+              <button className="discord-btn" disabled={checkingAccess} onClick={checkAccessNow}>
+                {checkingAccess ? t('checking') : t('checkAgain')}
+              </button>
+              <button className="secondary" onClick={logout}>{t('signOut')}</button>
+            </div>
+            <LangSwitcher locale={locale} onChange={saveLocale} />
           </div>
         </div>
-      </div>
+      </I18nContext.Provider>
     );
   }
 
@@ -406,19 +449,20 @@ export function App() {
   const activeTab = tabs.includes(tab) ? tab : tabs[0];
 
   return (
+    <I18nContext.Provider value={i18n}>
     <div className={`app ${phone ? 'phone' : ''} tab-${activeTab}`}>
       <aside className="panel">
         <header>
           <h1><Mark /> Leylines</h1>
-          <span className="muted small">{live.length} portals open</span>
+          <span className="muted small">{t('portalsOpen', { n: live.length })}</span>
         </header>
         <nav className="tabs">
-          {tabs.map((t) => (
-            <button key={t} className={t === activeTab ? 'on' : ''} onClick={() => setTab(t)} aria-current={t === activeTab ? 'page' : undefined}>
-              <svg className="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ICON[t]} /></svg>
+          {tabs.map((tKey) => (
+            <button key={tKey} className={tKey === activeTab ? 'on' : ''} onClick={() => setTab(tKey)} aria-current={tKey === activeTab ? 'page' : undefined}>
+              <svg className="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ICON[tKey]} /></svg>
               <span>
-                {TAB_LABEL[t]}
-                {t === 'admin' && isAdmin && pendingFlags > 0 && <span className="tab-badge" title={`${pendingFlags} wrong-entry flag(s) pending review`}>{pendingFlags}</span>}
+                {t(TAB_KEY[tKey])}
+                {tKey === 'admin' && isAdmin && pendingFlags > 0 && <span className="tab-badge" title={t('pendingFlagsBadgeTip', { n: pendingFlags })}>{pendingFlags}</span>}
               </span>
             </button>
           ))}
@@ -428,8 +472,8 @@ export function App() {
             <Entry mode={mode} from={from} setFrom={setFrom} />
             {from && (
               <section className="here">
-                <h3>Mapped from <ZoneBadge zone={from} compact /></h3>
-                {here.length === 0 ? <p className="muted">Nothing yet.</p> : (
+                <h3>{t('mappedFrom')} <ZoneBadge zone={from} compact /></h3>
+                {here.length === 0 ? <p className="muted">{t('nothingYet')}</p> : (
                   <ul>
                     {here.map((c) => {
                       const other = zoneById.get(c.from === from.id ? c.to : c.from)!;
@@ -439,18 +483,18 @@ export function App() {
                           onMouseEnter={() => setHoveredConnId(c.id)}
                           onMouseLeave={() => setHoveredConnId(null)}
                         >
-                          <button className="link" onClick={() => { setSelected(other); setFrom(other); center(other.id); }} title="Go there">
+                          <button className="link" onClick={() => { setSelected(other); setFrom(other); center(other.id); }} title={t('goThere')}>
                             <ZoneBadge zone={other} compact />
                           </button>
-                          <small>{formatMinutes((c.expiresAt - now) / 60_000)} · {portalName(c.size)} · {c.createdBy}</small>
+                          <small>{formatMinutes((c.expiresAt - now) / 60_000)} · {portalLabel(c.size)} · {c.createdBy}</small>
                           <span className="acts">
-                            <button className="ghost" title="Portal closed" onClick={() => api.remove(c.id, 'collapsed')}>Closed</button>
+                            <button className="ghost" title={t('portalClosedTip')} onClick={() => api.remove(c.id, 'collapsed')}>{t('closed')}</button>
                             <button
                               className="ghost"
-                              title={isAdmin ? 'Mark entry as wrong' : 'Flag as wrong (removes from map; admin reviews before affecting accuracy)'}
+                              title={isAdmin ? t('wrongTipAdmin') : t('wrongTipEditor')}
                               onClick={() => api.remove(c.id, 'wrong')}
                             >
-                              Wrong
+                              {t('wrong')}
                             </button>
                           </span>
                         </li>
@@ -513,53 +557,57 @@ export function App() {
                   <div className="profile-info">
                     <strong>{auth.user.displayName}</strong>
                     <div className="muted small">
-                      @{auth.user.username} <span className="access-tag">{ACCESS_LABEL[auth.user.access]}</span>
+                      @{auth.user.username} <span className="access-tag">{accessLabel(auth.user.access)}</span>
                     </div>
                   </div>
-                  <button className="ghost" onClick={logout}>Sign out</button>
+                  <button className="ghost" onClick={logout}>{t('signOut')}</button>
                 </div>
               </>
             ) : (
               <>
-                <label className="field"><span>Your in-game name</span>
-                  <input value={devUser} onChange={(e) => { setDevUser(e.target.value); store.set('rm.user', e.target.value.trim()); }} placeholder="Shown on your entries" />
+                <label className="field"><span>{t('devNameLabel')}</span>
+                  <input value={devUser} onChange={(e) => { setDevUser(e.target.value); store.set('rm.user', e.target.value.trim()); }} placeholder={t('devNamePlaceholder')} />
                 </label>
-                <p className="muted small">Local dev mode (Discord OAuth is not configured).</p>
+                <p className="muted small">{t('devModeNote')}</p>
               </>
             )}
             <label className="field">
-              <span>Portal lock (your bound Outlands portal city)</span>
+              <span>{t('language')}</span>
+              <select value={locale} onChange={(e) => saveLocale(e.target.value as Locale)}>
+                {LOCALES.map((loc) => (
+                  <option key={loc} value={loc}>{LOCALE_NAMES[loc]}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>{t('portalLockLabel')}</span>
               <select value={portalBind ?? ''} onChange={(e) => savePortalBind(e.target.value || null)}>
-                <option value="">Any (unbound)</option>
+                <option value="">{t('anyUnbound')}</option>
                 {PORTAL_BINDS.map((p) => (
                   <option key={p.portalId} value={p.portalId}>{p.name}</option>
                 ))}
               </select>
             </label>
-            <p className="muted small">
-              Routes only use your bound Royal ↔ Outlands portal city (you can still reach other Outlands portals overland or via Roads).
-            </p>
+            <p className="muted small">{t('portalLockNote')}</p>
             {canEdit && (
               <>
-                <div className="field"><span>Entry mode</span>
+                <div className="field"><span>{t('entryMode')}</span>
                   <div className="seg">
-                    <button className={mode === 'form' ? 'on' : ''} onClick={() => { setMode('form'); store.set('rm.mode', 'form'); }}>Form</button>
-                    <button className={mode === 'line' ? 'on' : ''} onClick={() => { setMode('line'); store.set('rm.mode', 'line'); }}>Line (power user)</button>
+                    <button className={mode === 'form' ? 'on' : ''} onClick={() => { setMode('form'); store.set('rm.mode', 'form'); }}>{t('entryForm')}</button>
+                    <button className={mode === 'line' ? 'on' : ''} onClick={() => { setMode('line'); store.set('rm.mode', 'line'); }}>{t('entryLine')}</button>
                   </div>
                 </div>
                 <p className="muted small">
-                  {mode === 'form' ? 'Pick zones from a list, then enter the time left and portal type.' : 'One line: zone words, time left, and g for a gold portal (blue if left out). Example: qii nus 4:12 g. Start with "zone >" to set where you are.'}
+                  {mode === 'form' ? t('entryFormNote') : t('entryLineNote')}
                 </p>
               </>
             )}
-            <ZonePicker label="Your home" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="Default: Sectun-Qinsom" />
+            <ZonePicker label={t('yourHome')} value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder={t('homeDefaultPlaceholder')} />
             <label className="check">
               <input type="checkbox" checked={showAllTimers} onChange={(e) => saveShowAllTimers(e.target.checked)} />
-              Show all portal timers on map
+              {t('showAllTimers')}
             </label>
-            <p className="muted small">
-              By default, timers only appear on hover and for portals closing in under 2 hours.
-            </p>
+            <p className="muted small">{t('showAllTimersNote')}</p>
           </div>
         )}
       </aside>
@@ -595,9 +643,9 @@ export function App() {
             <button
               className={`continent-toggle ${showContinent ? 'on' : ''}`}
               onClick={() => setShowContinent((s) => !s)}
-              title="Toggle continent reference panel"
+              title={t('continentToggleTip')}
             >
-              Continent
+              {t('continentBtn')}
             </button>
             <ExpiryList
               conns={visibleConns}
@@ -642,6 +690,7 @@ export function App() {
         )}
       </main>
     </div>
+    </I18nContext.Provider>
   );
 }
 

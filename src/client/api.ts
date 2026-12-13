@@ -1,4 +1,4 @@
-import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote } from '../shared/types';
+import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote } from '../shared/types';
 
 export const MAP_ID = 'main';
 
@@ -31,7 +31,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 export const api = {
   me: (opts?: { refresh?: boolean }) =>
     call<AuthStatus>('GET', `/api/auth/me?map=${MAP_ID}${opts?.refresh ? '&refresh=1' : ''}`),
-  updateMe: (patch: { portalBind?: string | null; homeZone?: string | null; flatView?: boolean; showAllTimers?: boolean }) =>
+  updateMe: (patch: { portalBind?: string | null; homeZone?: string | null; flatView?: boolean; showAllTimers?: boolean; locale?: Locale | null }) =>
     call<{ user: AuthUser }>('PUT', `/api/auth/me?map=${MAP_ID}`, patch),
   logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
   map: () => call<{ id: string; name: string; home: string | null }>('GET', `/api/maps/${MAP_ID}`),

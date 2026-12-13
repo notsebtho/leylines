@@ -10,6 +10,7 @@ const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
   homeZone: null,
   flatView: false,
   showAllTimers: false,
+  locale: null,
   displayName: 'AliceNick',
   avatar: null,
   guilds: ['g1'],
@@ -237,13 +238,14 @@ describe('db users, sessions, and Discord display names', () => {
     expect(db.live('main')[0].createdBy).toBe('SebDiscord');
     expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebDiscord', added: 1 });
 
-    // Setting portalBind, homeZone, flatView, and showAllTimers updates user and persists across Discord refreshes
+    // Setting portalBind, homeZone, flatView, showAllTimers, and locale updates user and persists across Discord refreshes
     expect(db.setUserPortalBind(u1.id, '4301')?.portalBind).toBe('4301');
     expect(db.setUserHome(u1.id, 'TNL-193')?.homeZone).toBe('TNL-193');
     expect(db.setUserFlatView(u1.id, true)?.flatView).toBe(true);
     expect(db.setUserShowAllTimers(u1.id, true)?.showAllTimers).toBe(true);
+    expect(db.setUserLocale(u1.id, 'es')?.locale).toBe('es');
 
-    // Re-logging in via Discord preserves portalBind, homeZone, flatView, and showAllTimers while refreshing Discord nick/roles
+    // Re-logging in via Discord preserves portalBind, homeZone, flatView, showAllTimers, and locale while refreshing Discord nick/roles
     const refreshed = db.upsertUser({
       id: '12345',
       username: 'seb',
@@ -256,6 +258,7 @@ describe('db users, sessions, and Discord display names', () => {
     expect(refreshed.homeZone).toBe('TNL-193');
     expect(refreshed.flatView).toBe(true);
     expect(refreshed.showAllTimers).toBe(true);
+    expect(refreshed.locale).toBe('es');
     expect(refreshed.displayName).toBe('SebNewNick');
     expect(refreshed.roles).toEqual(['r1', 'r2']);
     expect(db.live('main')[0].createdBy).toBe('SebNewNick');

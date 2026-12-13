@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
-import { formatExactRemaining, WARN_MINUTES } from './edgeStyle';
+import { WARN_MINUTES } from './edgeStyle';
+import { useI18n } from './i18n';
 
 interface Props {
   conns: Connection[];
@@ -16,6 +17,7 @@ interface Props {
  * Hovering a row highlights that connection in both Panel A and Panel B.
  */
 export function ExpiryList({ conns, now, hoveredConnId, onHoverConn, onPickConn }: Props) {
+  const { t, formatRemaining } = useI18n();
   const [open, setOpen] = useState(false);
 
   const sorted = useMemo(
@@ -30,14 +32,14 @@ export function ExpiryList({ conns, now, hoveredConnId, onHoverConn, onPickConn 
   return (
     <div className={`expiry-drawer ${open ? 'open' : ''}`}>
       <button className="expiry-toggle" onClick={() => setOpen((o) => !o)}>
-        <span>Timers ({sorted.length})</span>
+        <span>{t('timersDrawer', { n: sorted.length })}</span>
         {soonCount > 0 && <span className="soon-pill">{soonCount} &lt;2h</span>}
         <span className="chev">{open ? '▾' : '▸'}</span>
       </button>
       {open && (
         <ul className="expiry-rows">
           {sorted.length === 0 ? (
-            <li className="muted small">No active portals.</li>
+            <li className="muted small">{t('noActivePortals')}</li>
           ) : (
             sorted.map((c) => {
               const a = zoneById.get(c.from);
@@ -61,7 +63,7 @@ export function ExpiryList({ conns, now, hoveredConnId, onHoverConn, onPickConn 
                     {a?.name ?? c.from} → {b?.name ?? c.to}
                   </span>
                   <b className={isWarn ? 'warn-time' : isGhost ? 'muted' : ''}>
-                    {formatExactRemaining(left)}
+                    {formatRemaining(left)}
                   </b>
                 </li>
               );
