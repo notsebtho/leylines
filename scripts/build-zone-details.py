@@ -9,6 +9,9 @@ ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII']
 
 def slot_kind(ref):
     r = ref.upper()
+    # ROAD_* are terrain tiles, not slots. Some are named like ROAD_M2_S11_P4_HIDEOUT_01 and used to be
+    # counted as a phantom hideout plot in 100 zones.
+    if r.startswith('ROAD_'): return None, None
     if 'PORTAL_MISTCITY' in r: return 'mists', None
     if 'PORTAL' in r: return 'portal', None
     if 'HIDEOUT' in r: return 'hideout', None
