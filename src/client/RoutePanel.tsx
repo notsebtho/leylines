@@ -10,6 +10,8 @@ import { api } from './api';
 interface Props {
   conns: Connection[];
   start: Zone | null;
+  /** User's home zone (used as default From when clicking "Route here"). */
+  home: Zone | null;
   /** Set from elsewhere (a zone's "Route here"); `n` changes on each request. */
   target: { zone: Zone; n: number } | null;
   portalBind: string | null;
@@ -19,10 +21,15 @@ interface Props {
   now: number;
 }
 
-export function RoutePanel({ conns, start, target, portalBind, onPortalBind, onRoute, onTakeRoute, now }: Props) {
-  const [from, setFrom] = useState<Zone | null>(start);
+export function RoutePanel({ conns, start, home, target, portalBind, onPortalBind, onRoute, onTakeRoute, now }: Props) {
+  const [from, setFrom] = useState<Zone | null>(target ? (home ?? start) : (start ?? home));
   const [to, setTo] = useState<Zone | null>(target?.zone ?? null);
-  useEffect(() => { if (target) setTo(target.zone); }, [target]);
+  useEffect(() => {
+    if (target) {
+      setTo(target.zone);
+      if (home) setFrom(home);
+    }
+  }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
   const [avoid, setAvoid] = useState(true);
   const [route, setRoute] = useState<RouteStep[] | null>(null);
   const [taken, setTaken] = useState(false);

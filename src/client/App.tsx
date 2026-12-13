@@ -324,6 +324,7 @@ export function App() {
           <RoutePanel
             conns={live}
             start={from ?? effectiveHomeZone}
+            home={effectiveHomeZone}
             target={routeTo}
             portalBind={portalBind}
             onPortalBind={savePortalBind}
