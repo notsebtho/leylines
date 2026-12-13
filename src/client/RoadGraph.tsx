@@ -50,7 +50,6 @@ interface Props {
   onRouteAnchors?: (anchors: Map<string, Pt>) => void;
 }
 
-const COLLAPSE_ZOOM = 0.42;
 const LOCAL_HUB_HOPS = 3;
 
 const WORLD_FILL: Record<string, string> = {
@@ -178,7 +177,6 @@ export function RoadGraph({
     return { ...target, pos };
   }, [target, shownPos]);
 
-  const [expandedHubs, setExpandedHubs] = useState<Set<string>>(() => new Set());
   const [view, setView] = useState({ x: -700, y: -500, w: 1400, h: 1000 });
   const [px, setPx] = useState({ w: 900, h: 700 });
   const [tipPos, setTipPos] = useState<{ x: number; y: number } | null>(null);
@@ -259,8 +257,7 @@ export function RoadGraph({
 
   // Default framing once connections have loaded:
   // - Small graphs (<= 25 conns): fit every node cleanly
-  // - Large graphs: frame the focal 3-hop hub neighborhood at collapsed overview zoom (~0.45–0.60)
-  //   so local "Name +N" hubs are readable immediately while outer branches remain visible as context
+  // - Larger graphs: frame the focal 3-hop neighborhood cleanly (all exits stay expanded at every zoom)
   useEffect(() => {
     if (framedRef.current || conns.length === 0 || layout.pos.size < 2 || px.w <= 1) return;
     framedRef.current = true;
@@ -269,14 +266,18 @@ export function RoadGraph({
       framePoints([...layout.pos.values()], 15, 480, 380, 150, 68);
       return;
     }
-    const localHubPts = graph.hubs
-      .filter((h) => (hops.get(h) ?? 99) <= LOCAL_HUB_HOPS && layout.pos.has(h))
-      .map((h) => layout.pos.get(h)!);
-    if (localHubPts.length >= 2) {
-      // Ensure default zoom starts below COLLAPSE_ZOOM (0.42) so zoomed-out "Name +N" collapse is active
-      const minW = px.w / 0.28;
-      const minH = px.h / 0.28;
-      framePoints(localHubPts, 480, minW, minH);
+    const localPts: Pt[] = [];
+    for (const h of graph.hubs) {
+      if ((hops.get(h) ?? 99) > LOCAL_HUB_HOPS) continue;
+      const hp = layout.pos.get(h);
+      if (hp) localPts.push(hp);
+      for (const ex of graph.exitsByHub.get(h) ?? []) {
+        const ep = layout.pos.get(ex);
+        if (ep) localPts.push(ep);
+      }
+    }
+    if (localPts.length >= 2) {
+      framePoints(localPts, 60, 480, 380, 140, 64);
     } else {
       fitAll();
     }
@@ -295,9 +296,6 @@ export function RoadGraph({
     }
     if (!p) return;
     framedRef.current = true;
-    // If focusing a hub or one of its exits, ensure that hub is expanded
-    const parentHub = layout.exitParent.get(targetId) ?? (graph.roles.get(targetId) === 'hub' ? targetId : null);
-    if (parentHub) setExpandedHubs((prev) => (prev.has(parentHub) ? prev : new Set(prev).add(parentHub)));
     setView((v) => {
       const targetW = Math.min(v.w, px.w / 0.56);
       const targetH = (targetW / Math.max(1, px.w)) * px.h;
@@ -307,7 +305,6 @@ export function RoadGraph({
 
   // Screen transform helpers (matching preserveAspectRatio="xMidYMid meet")
   const ppu = Math.min(px.w / Math.max(1, view.w), px.h / Math.max(1, view.h));
-  const zoomLevel = ppu;
   const offX = (px.w - view.w * ppu) / 2;
   const offY = (px.h - view.h * ppu) / 2;
   const toScreen = (p: Pt): Pt => ({ x: offX + (p.x - view.x) * ppu, y: offY + (p.y - view.y) * ppu });
@@ -348,22 +345,6 @@ export function RoadGraph({
   }, [route]);
   const routeConnIds = useMemo(() => new Set(route?.flatMap((s) => (s.via ? [s.via.id] : []))), [route]);
 
-  // Determine which hubs have their dead-end exits collapsed
-  const collapsedHubs = useMemo(() => {
-    const set = new Set<string>();
-    if (isSmallGraph || zoomLevel >= COLLAPSE_ZOOM) return set;
-    for (const [hub, exits] of graph.exitsByHub) {
-      if (exits.length === 0) continue;
-      if (expandedHubs.has(hub)) continue;
-      // Keep exits expanded if one of them is currently selected, hovered, current, or on the active route
-      const hasPinnedInterest = exits.some(
-        (e) => realZoneId(e) === selected?.id || e === hoveredNodeId || realZoneId(e) === hoveredNodeId || realZoneId(e) === current?.id || routeNodeIds.has(e),
-      );
-      if (!hasPinnedInterest) set.add(hub);
-    }
-    return set;
-  }, [isSmallGraph, zoomLevel, graph.exitsByHub, expandedHubs, selected?.id, hoveredNodeId, current?.id, routeNodeIds]);
-
   // Actual portal segments traced along Panel A (only consecutive steps linked by a Roads or static Brecilien portal)
   const routeSegments = useMemo(() => {
     if (!route || route.length < 2) return [];
@@ -391,8 +372,6 @@ export function RoadGraph({
       for (const step of route) {
         const p = layout.pos.get(step.zone.id);
         if (!p) continue;
-        const pa = layout.exitParent.get(step.zone.id);
-        if (pa && collapsedHubs.has(pa)) continue;
         const sp = toScreen(p);
         if (sp.x >= 0 && sp.x <= px.w && sp.y >= 0 && sp.y <= px.h) {
           map.set(step.zone.id, { x: rect.left + sp.x, y: rect.top + sp.y });
@@ -400,7 +379,7 @@ export function RoadGraph({
       }
     }
     onRouteAnchors(map);
-  }, [route, layout.pos, layout.exitParent, collapsedHubs, view, px, onRouteAnchors]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [route, layout.pos, view, px, onRouteAnchors]); // eslint-disable-line react-hooks/exhaustive-deps
   const hoveredConn = useMemo(
     () => (hoveredConnId != null ? displayConns.find((c) => c.id === hoveredConnId) ?? null : null),
     [hoveredConnId, displayConns],
@@ -420,30 +399,21 @@ export function RoadGraph({
     return s;
   }, [hoveredNodeId, hoveredConn, layout.exitParent]);
 
-  // Visible connections & nodes (respecting collapsed hub exits)
+  // Visible connections & nodes (all mapped exits stay visible at every zoom level)
   const visibleConns = useMemo(
-    () =>
-      displayConns.filter((c) => {
-        if (!layout.pos.has(c.from) || !layout.pos.has(c.to)) return false;
-        const pa = layout.exitParent.get(c.from);
-        const pb = layout.exitParent.get(c.to);
-        if (pa && collapsedHubs.has(pa)) return false;
-        if (pb && collapsedHubs.has(pb)) return false;
-        return true;
-      }),
-    [displayConns, layout.pos, layout.exitParent, collapsedHubs],
+    () => displayConns.filter((c) => layout.pos.has(c.from) && layout.pos.has(c.to)),
+    [displayConns, layout.pos],
   );
 
   const visibleNodeIds = useMemo(() => {
     const out: string[] = [];
     for (const h of graph.hubs) if (layout.pos.has(h)) out.push(h);
     for (const b of graph.bridges) if (layout.pos.has(b)) out.push(b);
-    for (const [hub, exits] of graph.exitsByHub) {
-      if (collapsedHubs.has(hub)) continue;
+    for (const exits of graph.exitsByHub.values()) {
       for (const ex of exits) if (layout.pos.has(ex)) out.push(ex);
     }
     return out;
-  }, [graph, layout.pos, collapsedHubs]);
+  }, [graph, layout.pos]);
 
   // Compute node role & screen-space radius (all nodes stay full size & brightness regardless of distance)
   const nodeMeta = useMemo(() => {
@@ -486,8 +456,6 @@ export function RoadGraph({
       const meta = nodeMeta.get(id);
       if (!z || !p || !meta) return null;
       const sp = toScreen(p);
-      const exits = graph.exitsByHub.get(id) ?? [];
-      const isCollapsed = collapsedHubs.has(id) && exits.length > 0;
       const parentId = layout.exitParent.get(id);
       let preferredAngle: number | undefined;
       if (parentId && layout.pos.has(parentId)) {
@@ -498,7 +466,6 @@ export function RoadGraph({
         id,
         kind: meta.role === 'hub' ? 'hub' : 'exit',
         text: z.name,
-        suffix: isCollapsed ? `+${exits.length}` : undefined,
         sx: sp.x,
         sy: sp.y,
         nodeRadiusPx: realZoneId(id) === home ? meta.radiusPx * 2.8 : meta.radiusPx,
@@ -547,7 +514,7 @@ export function RoadGraph({
     for (const ex of remainingNodes) push(ex);
 
     return placeLabels(ordered, segments, screenNodes, px);
-  }, [visibleConns, visibleNodeIds, layout.pos, layout.exitParent, graph, nodeMeta, collapsedHubs, selected?.id, hoveredNodeId, hops, px, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visibleConns, visibleNodeIds, layout.pos, layout.exitParent, graph, nodeMeta, selected?.id, hoveredNodeId, hops, px, view]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Quick jump search options (mapped zones first, then all zones)
   const jumpOptions = useMemo(() => {
@@ -627,9 +594,6 @@ export function RoadGraph({
   const handleNodeClick = (id: string) => {
     const z = zoneById.get(realZoneId(id));
     if (!z) return;
-    if (collapsedHubs.has(id)) {
-      setExpandedHubs((prev) => new Set(prev).add(id));
-    }
     onSelectZone(z);
   };
 
@@ -773,13 +737,12 @@ export function RoadGraph({
             const isCurrent = rid === current?.id;
             const isHome = rid === home;
             const isHighlighted = highlightedNodes.has(id) || highlightedNodes.has(rid);
-            const isCollapsed = collapsedHubs.has(id);
             const isPinned = layout.pinned.has(id);
             const isOnRoute = routeNodeIds.has(id) || routeNodeIds.has(rid);
             const city = CITY_MARKERS.get(rid);
             const isRoyalHub = z.type === 'TUNNEL_ROYAL';
             const isRoyalRedHub = z.type === 'TUNNEL_ROYAL_RED';
-            const hubFill = z.hideout ? '#e2c066' : isCollapsed ? '#c4d0e0' : '#d8e0ec';
+            const hubFill = z.hideout ? '#e2c066' : '#d8e0ec';
             const hasNotes = (notesByZone?.get(rid)?.length ?? 0) > 0;
 
             return (
@@ -930,7 +893,7 @@ export function RoadGraph({
           >
             {lbl.twoLine ? (
               <>
-                <tspan x={lbl.sx} y={lbl.sy}>{lbl.text}{lbl.suffix ? ` ${lbl.suffix}` : ''}</tspan>
+                <tspan x={lbl.sx} y={lbl.sy}>{lbl.text}</tspan>
                 {lbl.code && (
                   <tspan className="node-code" x={lbl.sx} y={lbl.line2Sy} fontSize={lbl.codeFontSizePx}>
                     {lbl.code}
@@ -947,7 +910,6 @@ export function RoadGraph({
                     {lbl.codeTooltip && <title>{lbl.codeTooltip}</title>}
                   </tspan>
                 )}
-                {lbl.suffix && <tspan>{' '}{lbl.suffix}</tspan>}
               </>
             )}
           </text>

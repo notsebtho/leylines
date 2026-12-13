@@ -28,8 +28,6 @@ export interface LabelCandidate {
   code?: string;
   /** Hover tooltip for the code (e.g. "RR - Royal Red"). */
   codeTooltip?: string;
-  /** Optional collapsed exit count suffix (e.g. "+6"). */
-  suffix?: string;
   sx: number;
   sy: number;
   nodeRadiusPx: number;
@@ -45,7 +43,6 @@ export interface PlacedLabel {
   text: string;
   code?: string;
   codeTooltip?: string;
-  suffix?: string;
   /** When true, render `code` on a smaller second line below `text` to avoid crowding/dropping. */
   twoLine: boolean;
   /** Text baseline anchor in screen pixels (line 1). */
@@ -346,8 +343,7 @@ export function placeLabels(
     const codeInlineSize = Math.round(c.fontSizePx * 0.92 * 10) / 10;
     const nameW = measureTextWidth(c.text, c.fontSizePx, true);
     const codeInlineW = c.code ? measureTextWidth(` ${c.code}`, codeInlineSize, false) : 0;
-    const suffixW = c.suffix ? measureTextWidth(` ${c.suffix}`, c.fontSizePx, true) : 0;
-    const singleBoxW = nameW + codeInlineW + suffixW + haloX * 2;
+    const singleBoxW = nameW + codeInlineW + haloX * 2;
     const singleBoxH = Math.ceil(c.fontSizePx * 1.2) + haloY * 2;
 
     const singleSlots = c.kind === 'hub' ? hubSlots(c, singleBoxW, singleBoxH, haloX) : exitSlots(c, singleBoxW, singleBoxH, haloX);
@@ -364,7 +360,6 @@ export function placeLabels(
         text: c.text,
         code: c.code,
         codeTooltip: c.codeTooltip,
-        suffix: c.suffix,
         twoLine: false,
         sx: textX,
         sy: baselineY,
@@ -378,8 +373,7 @@ export function placeLabels(
 
     // Two-line fallback for crowded spots: keep the name on line 1 and move [CODE] to a smaller second line
     if (!winner && c.code) {
-      const line1Text = c.suffix ? `${c.text} ${c.suffix}` : c.text;
-      const line1W = measureTextWidth(line1Text, c.fontSizePx, true);
+      const line1W = measureTextWidth(c.text, c.fontSizePx, true);
       const codeStackSize = Math.max(9.5, c.fontSizePx - 2);
       const line2W = measureTextWidth(c.code, codeStackSize, false);
       const line1H = Math.ceil(c.fontSizePx * 1.12);
@@ -400,7 +394,6 @@ export function placeLabels(
           text: c.text,
           code: c.code,
           codeTooltip: c.codeTooltip,
-          suffix: c.suffix,
           twoLine: true,
           sx: textX,
           sy: baseline1Y,
