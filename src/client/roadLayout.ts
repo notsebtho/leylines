@@ -28,6 +28,10 @@ export interface RoadGraph {
 
 // Exits are full-size nodes spaced identically to hubs: spoke length === hub-to-hub spacing.
 export const HUB_SPACING = 360;
+/** Whitespace between the home chain and the off chains, and between off chains (world units). */
+export const MAIN_CHAIN_GAP = 1100;
+export const OFF_CHAIN_GAP_X = 760;
+export const OFF_CHAIN_GAP_Y = 640;
 export const SPOKE_BASE_RADIUS = HUB_SPACING;
 export const SPOKE_RING_STEP = 155;
 export const MIN_SPOKE_ANGLE = (36 * Math.PI) / 180; // >= ~35° between adjacent exit spokes
@@ -621,9 +625,10 @@ export function updateRoadLayout(
     pos.clear();
     const comps = hubComponents(layoutNodes, hubAdj, preferredRoot);
     // Pack disconnected components in disjoint 2D shelf boxes (exact fan+label bounds -> zero inter-component crossings)
-    // Generous gaps so separate chains read as separate at a glance
-    const compGapX = 420;
-    const compGapY = 320;
+    // The canvas is unbounded, so spend whitespace freely: the home chain gets a wide moat,
+    // and off chains get clear gaps between each other so they read as separate at a glance.
+    const compGapX = OFF_CHAIN_GAP_X;
+    const compGapY = OFF_CHAIN_GAP_Y;
     let rowStartX = 0;
     let rowX = 0;
     let rowY = 0;
@@ -642,7 +647,8 @@ export function updateRoadLayout(
         for (const [id, p] of localPos) pos.set(id, { x: p.x, y: p.y });
         rowStartX = b.minX;
         rowX = rowStartX;
-        rowY = b.maxY + compGapY;
+        // Moat below the home chain grows with its size, so a big main chain doesn't crowd its neighbours
+        rowY = b.maxY + Math.max(MAIN_CHAIN_GAP, 0.5 * Math.max(boxW, boxH));
         rowMaxY = rowY;
       } else {
         if (rowX > rowStartX && (rowX - rowStartX) + boxW > maxRowWidth) {
@@ -737,7 +743,7 @@ export function updateRoadLayout(
       for (const comp of newComps) {
         const localPos = layoutFreshHubComponent(comp, hubAdj, layoutEdges, graph.exitsByHub, preferredRoot);
         const b = measureComponentBoundsWithFans(comp, localPos, graph);
-        const shiftX = pos.size === 0 ? 0 : nextRightX - b.minX + 420;
+        const shiftX = pos.size === 0 ? 0 : nextRightX - b.minX + MAIN_CHAIN_GAP;
         for (const [id, p] of localPos) pos.set(id, { x: p.x + shiftX, y: p.y });
         nextRightX = b.maxX + shiftX;
       }

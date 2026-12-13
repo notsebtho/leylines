@@ -385,6 +385,6 @@ describe('separate chains', () => {
     const st = relayoutRoadGraph(buildRoadGraph(conns), emptyRoadLayout(), a[0], { tidy: true });
     let closest = Infinity;
     for (const x of a) for (const y of b) closest = Math.min(closest, Math.hypot(st.pos.get(x)!.x - st.pos.get(y)!.x, st.pos.get(x)!.y - st.pos.get(y)!.y));
-    expect(closest).toBeGreaterThan(HUB_SPACING * 1.25);
+    expect(closest).toBeGreaterThan(HUB_SPACING * 2.5);
   });
 });
