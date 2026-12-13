@@ -812,3 +812,95 @@ export function computeHops(focalId: string | null, adj: Map<string, Set<string>
   }
   return hops;
 }
+
+/**
+ * Best rigid fit (rotation, optional mirror, translation) that maps `from` points onto `to` points
+ * (2D Procrustes). Used so a fresh layout lands where the old one was and only changed areas move.
+ */
+export function fitRigid(from: Pt[], to: Pt[], allowMirror = true): (p: Pt) => Pt {
+  const n = from.length;
+  if (n === 0) return (p) => p;
+  const mean = (ps: Pt[]) => ({ x: ps.reduce((s, p) => s + p.x, 0) / n, y: ps.reduce((s, p) => s + p.y, 0) / n });
+  const ca = mean(from);
+  const cb = mean(to);
+  if (n === 1) return (p) => ({ x: p.x - ca.x + cb.x, y: p.y - ca.y + cb.y });
+  const best = (mirror: boolean) => {
+    let sxx = 0, sxy = 0, err = 0;
+    for (let i = 0; i < n; i++) {
+      const ax = from[i].x - ca.x;
+      const ay = (from[i].y - ca.y) * (mirror ? -1 : 1);
+      const bx = to[i].x - cb.x;
+      const by = to[i].y - cb.y;
+      sxx += ax * bx + ay * by;
+      sxy += ax * by - ay * bx;
+    }
+    const th = Math.atan2(sxy, sxx);
+    const c = Math.cos(th), s = Math.sin(th);
+    const f = (p: Pt): Pt => {
+      const x = p.x - ca.x;
+      const y = (p.y - ca.y) * (mirror ? -1 : 1);
+      return { x: x * c - y * s + cb.x, y: x * s + y * c + cb.y };
+    };
+    for (let i = 0; i < n; i++) {
+      const q = f(from[i]);
+      err += (q.x - to[i].x) ** 2 + (q.y - to[i].y) ** 2;
+    }
+    return { f, err };
+  };
+  const plain = best(false);
+  if (!allowMirror) return plain.f;
+  const mir = best(true);
+  return mir.err < plain.err ? mir.f : plain.f;
+}
+
+/**
+ * Full re-layout that stays recognisable: every change gets a fresh, low-crossing layout, which is then
+ * rotated/shifted to line up with the previous one. Dragged (pinned) nodes keep their spot, and their
+ * exits move with them. `tidy` drops pins and alignment for a clean slate.
+ */
+export function relayoutRoadGraph(
+  graph: RoadGraph,
+  prev: RoadLayoutState,
+  preferredRoot?: string | null,
+  opts: { tidy?: boolean } = {},
+): RoadLayoutState {
+  const fresh = updateRoadLayout(graph, emptyRoadLayout(), preferredRoot);
+  if (opts.tidy) return { ...fresh, pinned: new Set() };
+
+  // The fresh layout is deterministic, so usually most zones land exactly where they were. Only when the
+  // whole thing shifted or turned (e.g. a new hub joined near the root) do we rotate it back into line.
+  const common = [...fresh.pos.keys()].filter((id) => graph.roles.get(id) !== 'exit' && prev.pos.has(id));
+  if (common.length > 0) {
+    const f = fitRigid(common.map((id) => fresh.pos.get(id)!), common.map((id) => prev.pos.get(id)!));
+    const cost = (map: (p: Pt) => Pt) => {
+      let moved = 0, dist = 0;
+      for (const id of common) {
+        const q = map(fresh.pos.get(id)!);
+        const p = prev.pos.get(id)!;
+        const d = Math.hypot(q.x - p.x, q.y - p.y);
+        if (d > 1) moved++;
+        dist += d;
+      }
+      return moved * 1e6 + dist;
+    };
+    if (cost(f) < cost((p) => p)) for (const [id, p] of fresh.pos) fresh.pos.set(id, f(p));
+  }
+
+  const pinned = new Set([...prev.pinned].filter((id) => graph.roles.has(id)));
+  for (const id of pinned) {
+    const want = prev.pos.get(id);
+    const cur = fresh.pos.get(id);
+    if (!want || !cur) continue;
+    const dx = want.x - cur.x;
+    const dy = want.y - cur.y;
+    fresh.pos.set(id, { ...want });
+    if (graph.roles.get(id) === 'hub') {
+      for (const ex of graph.exitsByHub.get(id) ?? []) {
+        if (pinned.has(ex)) continue;
+        const ep = fresh.pos.get(ex);
+        if (ep) fresh.pos.set(ex, { x: ep.x + dx, y: ep.y + dy });
+      }
+    }
+  }
+  return { ...fresh, pinned };
+}

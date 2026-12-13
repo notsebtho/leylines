@@ -18,7 +18,7 @@ import {
   computeHops,
   emptyRoadLayout,
   moveRoadNode,
-  updateRoadLayout,
+  relayoutRoadGraph,
   type RoadLayoutState,
 } from './roadLayout';
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
@@ -118,11 +118,61 @@ export function RoadGraph({
   }, [conns, extraHubs]);
   const graph = useMemo(() => buildRoadGraph(displayConns, extraHubs), [displayConns, extraHubs]);
 
-  // Incremental, frozen layout state — existing nodes never move when connections are added
-  const [layout, setLayout] = useState<RoadLayoutState>(() => emptyRoadLayout());
+  // Every change gets a fresh low-crossing layout, lined up with the previous one (see relayoutRoadGraph).
+  // Zones that move glide to their new spot so people can follow them.
+  const [target, setTarget] = useState<RoadLayoutState>(() => emptyRoadLayout());
+  const instantRef = useRef(false);
+  const layoutRoot = home ?? current?.id ?? null;
   useEffect(() => {
-    setLayout((prev) => updateRoadLayout(graph, prev, home ?? current?.id ?? null));
-  }, [graph, home, current?.id]);
+    setTarget((prev) => relayoutRoadGraph(graph, prev, layoutRoot));
+  }, [graph]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setLayout = (fn: (prev: RoadLayoutState) => RoadLayoutState) => { instantRef.current = true; setTarget(fn); };
+  const pendingFitRef = useRef(false);
+  const tidy = () => {
+    setTarget((prev) => relayoutRoadGraph(graph, prev, layoutRoot, { tidy: true }));
+    pendingFitRef.current = true;
+  };
+
+  const [shownPos, setShownPos] = useState<Map<string, Pt>>(() => new Map());
+  const shownRef = useRef(shownPos);
+  shownRef.current = shownPos;
+  useEffect(() => {
+    const from = shownRef.current;
+    const to = target.pos;
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    let moving = false;
+    for (const [id, p] of to) {
+      const q = from.get(id);
+      if (q && Math.hypot(q.x - p.x, q.y - p.y) > 1) { moving = true; break; }
+    }
+    if (instantRef.current || !moving || reduce) {
+      instantRef.current = false;
+      setShownPos(to);
+      return;
+    }
+    const start = performance.now();
+    const DURATION = 480;
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - start) / DURATION);
+      const e = 1 - (1 - k) ** 3;
+      const m = new Map<string, Pt>();
+      for (const [id, p] of to) {
+        const q = from.get(id);
+        m.set(id, q ? { x: q.x + (p.x - q.x) * e, y: q.y + (p.y - q.y) * e } : p);
+      }
+      setShownPos(k < 1 ? m : to);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target]);
+  // What's drawn: animated positions, falling back to the target for zones that just appeared.
+  const layout = useMemo<RoadLayoutState>(() => {
+    const pos = new Map<string, Pt>();
+    for (const [id, p] of target.pos) pos.set(id, shownPos.get(id) ?? p);
+    return { ...target, pos };
+  }, [target, shownPos]);
 
   const [expandedHubs, setExpandedHubs] = useState<Set<string>>(() => new Set());
   const [view, setView] = useState({ x: -700, y: -500, w: 1400, h: 1000 });
@@ -180,6 +230,11 @@ export function RoadGraph({
   };
 
   const fitAll = () => framePoints([...layout.pos.values()], 15, 480, 380, 150, 68);
+  useEffect(() => {
+    if (!pendingFitRef.current) return;
+    pendingFitRef.current = false;
+    framePoints([...target.pos.values()], 15, 480, 380, 150, 68);
+  }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Focal node for 2–3 hop local detail
   const focalId = useMemo(() => {
@@ -953,6 +1008,7 @@ export function RoadGraph({
         <button onClick={onCenterMe} disabled={!current && !home} title="Center on current location">◎ Me</button>
         {home && <button onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}>⌂ Home</button>}
         <button onClick={fitAll} title="Fit whole road graph">Fit</button>
+        <button onClick={tidy} title="Redo the layout from scratch (also clears zones you dragged)">Tidy</button>
       </div>
 
       {/* Hover tooltip: shows zone code (e.g. [RR-225]), type/tier, and exact remaining timers */}

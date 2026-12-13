@@ -7,7 +7,7 @@ import { openDb } from '../server/db';
 import { computeReachableFromHome, DEFAULT_HOME_ID } from '../shared/reachability';
 import { zones } from '../shared/zones';
 import type { Connection } from '../shared/types';
-import { buildRoadGraph, emptyRoadLayout, HUB_SPACING, moveRoadNode, segCrosses, SPOKE_BASE_RADIUS, updateRoadLayout } from './roadLayout';
+import { buildRoadGraph, emptyRoadLayout, fitRigid, HUB_SPACING, moveRoadNode, relayoutRoadGraph, segCrosses, SPOKE_BASE_RADIUS, updateRoadLayout } from './roadLayout';
 import { placeLabels, rectsOverlap, segmentIntersectsRect, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 
 const roads = zones.filter((z) => z.kind === 'road');
@@ -264,5 +264,66 @@ describe('legacy size-2 handling', () => {
     } finally {
       for (const s of ['', '-wal', '-shm']) if (fs.existsSync(tmp + s)) fs.unlinkSync(tmp + s);
     }
+  });
+});
+
+function countCrossings(st: ReturnType<typeof emptyRoadLayout>, conns: Connection[]): number {
+  let n = 0;
+  for (let i = 0; i < conns.length; i++) {
+    for (let j = i + 1; j < conns.length; j++) {
+      const a = conns[i], b = conns[j];
+      if ([a.from, a.to].some((z) => z === b.from || z === b.to)) continue;
+      const [p1, p2, p3, p4] = [st.pos.get(a.from), st.pos.get(a.to), st.pos.get(b.from), st.pos.get(b.to)];
+      if (p1 && p2 && p3 && p4 && segCrosses(p1, p2, p3, p4)) n++;
+    }
+  }
+  return n;
+}
+
+describe('stable full re-layout', () => {
+  // A ring of hubs that grows one portal at a time, then a chord across it: the frozen layout has
+  // to draw the late links across the map; the re-layout places them cleanly.
+  const ring = roads.slice(10, 22).map((z) => z.id);
+  const conns: Connection[] = [];
+  let id = 1;
+  for (let i = 0; i < ring.length; i++) conns.push(makeConn(id++, ring[i], ring[(i + 1) % ring.length]));
+  conns.push(makeConn(id++, ring[0], ring[6]));
+  conns.push(makeConn(id++, ring[3], ring[9]));
+  ring.forEach((h, i) => conns.push(makeConn(id++, h, worlds[i].id)));
+
+  it('stays at or below the frozen layout on crossings as portals arrive one by one', () => {
+    let frozen = emptyRoadLayout();
+    let stable = emptyRoadLayout();
+    for (let k = 1; k <= conns.length; k++) {
+      const g = buildRoadGraph(conns.slice(0, k));
+      frozen = updateRoadLayout(g, frozen, ring[0]);
+      stable = relayoutRoadGraph(g, stable, ring[0]);
+    }
+    expect(countCrossings(stable, conns)).toBeLessThanOrEqual(countCrossings(frozen, conns));
+    expect(countCrossings(stable, conns)).toBeLessThanOrEqual(2);
+  });
+
+  it('keeps dragged zones where they were put, and Tidy clears them', () => {
+    const g = buildRoadGraph(conns);
+    const s1 = relayoutRoadGraph(g, emptyRoadLayout(), ring[0]);
+    const dragged = moveRoadNode(s1, g, ring[2], { x: 9999, y: 9999 });
+    const g2 = buildRoadGraph([...conns, makeConn(999, ring[5], worlds[40].id)]);
+    const s2 = relayoutRoadGraph(g2, dragged, ring[0]);
+    expect(s2.pos.get(ring[2])).toEqual({ x: 9999, y: 9999 });
+    const tidied = relayoutRoadGraph(g2, s2, ring[0], { tidy: true });
+    expect(tidied.pinned.size).toBe(0);
+    expect(tidied.pos.get(ring[2])).not.toEqual({ x: 9999, y: 9999 });
+  });
+
+  it('fitRigid undoes a rotation and shift', () => {
+    const pts = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 50 }, { x: 70, y: 90 }];
+    const th = 0.7;
+    const moved = pts.map((p) => ({ x: p.x * Math.cos(th) - p.y * Math.sin(th) + 40, y: p.x * Math.sin(th) + p.y * Math.cos(th) - 15 }));
+    const f = fitRigid(moved, pts);
+    moved.forEach((p, i) => {
+      const q = f(p);
+      expect(q.x).toBeCloseTo(pts[i].x, 6);
+      expect(q.y).toBeCloseTo(pts[i].y, 6);
+    });
   });
 });
