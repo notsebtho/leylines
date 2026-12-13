@@ -4,6 +4,27 @@ A Roads of Avalon mapper for Albion Online guilds and alliances. Players enter p
 (the digital version of pen and paper); the app keeps the map current, routes over the real world
 map plus the Roads, and tracks who's contributing.
 
+![The road map: chains of Roads portals around the guild hideout, with blue and gold portals, red dotted portals closing within 2 hours, and the continent beside it](docs/screenshots/map.webp)
+
+<details>
+<summary>More screenshots</summary>
+
+**Routing.** Shortest path from your hideout to a city, through mapped portals and the real world map.
+
+![A planned route from Sectun-Qinsom to Martlock, highlighted on the road map and the continent](docs/screenshots/route.webp)
+
+**Stats, silver and zone maps.** Contributions and silver rewards per member, and a Roads zone's layout from the game files.
+
+![The Stats tab with silver balances and contributions, and the zone panel for Sectun-Qinsom](docs/screenshots/stats-and-zone.webp)
+
+**On a phone.** Entry first, with a map strip that follows where you are; the Map tab gives the full map.
+
+![Leylines on a phone: the Add tab and the Map tab](docs/screenshots/phone.webp)
+
+</details>
+
+Screenshots use made-up demo data.
+
 ## Run it
 
     npm install
@@ -16,7 +37,7 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
 ## What's here
 
 - **Two entry modes** (Settings): a form with type-and-pick zone search, or one-line entry for power
-  users: `qii nus 4:12` (size 7 unless you add 20; `zone > zone 4:12` sets where you are).
+  users: `qii nus 4:12` (a blue portal unless you add `g` for gold; `zone > zone 4:12` sets where you are).
   Saving makes the destination your next From, so a chain is just destination, time, Enter.
 - **Batch entry**: "Read the timer: 2 min ago" corrects the expiry when you enter several hops at once.
 - **World map built in**: Royal + Outlands zones placed from the game's own world-map positions, with
