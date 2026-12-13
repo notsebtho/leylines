@@ -14,6 +14,10 @@ const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
   guilds: ['g1'],
   roles: [],
   guildOwner: false,
+  accessToken: null,
+  refreshToken: null,
+  tokenExpiresAt: null,
+  rolesCheckedAt: Date.now(),
   updatedAt: Date.now(),
   ...overrides,
 });
@@ -58,7 +62,7 @@ describe('access evaluation', () => {
     expect(parseCookies('a=1; leylines_session=abc%20123; empty=')).toEqual({ a: '1', leylines_session: 'abc 123', empty: '' });
   });
 
-  it('authenticates API_KEY for view/edit but blocks invalid keys and admin actions', () => {
+  it('authenticates API_KEY for view/edit but blocks invalid keys and admin actions', async () => {
     const db = openDb(':memory:');
     const cfg = loadAuthConfig({ NODE_ENV: 'production', API_KEY: 'super-secret-key' });
     const auth = createAuth(db, cfg);
@@ -68,21 +72,155 @@ describe('access evaluation', () => {
     };
 
     const rOk = makeReply();
-    const u1 = auth.requireMapAccess({ headers: { authorization: 'Bearer super-secret-key' } } as any, rOk, 'main', 'edit');
+    const u1 = await auth.requireMapAccess({ headers: { authorization: 'Bearer super-secret-key' } } as any, rOk, 'main', 'edit');
     expect(u1?.access).toBe('edit');
     expect(rOk.statusCode).toBe(200);
 
     const rHeader = makeReply();
-    const u2 = auth.requireMapAccess({ headers: { 'x-api-key': 'super-secret-key' } } as any, rHeader, 'main', 'view');
+    const u2 = await auth.requireMapAccess({ headers: { 'x-api-key': 'super-secret-key' } } as any, rHeader, 'main', 'view');
     expect(u2?.access).toBe('edit');
 
     const rBad = makeReply();
-    expect(auth.requireMapAccess({ headers: { authorization: 'Bearer wrong' } } as any, rBad, 'main', 'edit')).toBeNull();
+    expect(await auth.requireMapAccess({ headers: { authorization: 'Bearer wrong' } } as any, rBad, 'main', 'edit')).toBeNull();
     expect(rBad.statusCode).toBe(401);
 
     const rAdmin = makeReply();
-    expect(auth.requireMapAccess({ headers: { 'x-api-key': 'super-secret-key' } } as any, rAdmin, 'main', 'admin')).toBeNull();
+    expect(await auth.requireMapAccess({ headers: { 'x-api-key': 'super-secret-key' } } as any, rAdmin, 'main', 'admin')).toBeNull();
     expect(rAdmin.statusCode).toBe(403);
+  });
+});
+
+describe('automatic Discord role refresh without relogin', () => {
+  const mkCfg = () =>
+    loadAuthConfig({
+      DISCORD_CLIENT_ID: 'cid',
+      DISCORD_CLIENT_SECRET: 'csec',
+      DISCORD_GUILD_ID: 'g1',
+      DISCORD_VIEW_ROLE_IDS: 'r-view',
+      DISCORD_EDIT_ROLE_IDS: 'r-edit',
+    });
+
+  const makeReply = () => {
+    const r: any = { statusCode: 200, payload: null, code(c: number) { this.statusCode = c; return this; }, send(p: any) { this.payload = p; return this; } };
+    return r;
+  };
+
+  it('picks up newly granted roles and revoked roles automatically via stored OAuth tokens', async () => {
+    const db = openDb(':memory:');
+    const cfg = mkCfg();
+
+    let liveRoles: string[] = [];
+    const fetchMock = (async (url: string) => {
+      if (url.endsWith('/users/@me/guilds')) {
+        return new Response(JSON.stringify([{ id: 'g1', owner: false }]), { status: 200 });
+      }
+      if (url.endsWith('/users/@me/guilds/g1/member')) {
+        return new Response(JSON.stringify({ nick: 'Alice', roles: liveRoles }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const auth = createAuth(db, cfg, { roleRefreshTtlMs: 1000, manualRefreshCooldownMs: 0, fetchFn: fetchMock });
+    // User signed in before having any role
+    db.upsertUser({
+      id: 'u1',
+      username: 'alice',
+      discordName: 'Alice',
+      avatar: null,
+      guilds: ['g1'],
+      roles: [],
+      guildOwner: false,
+      accessToken: 'tok-1',
+      refreshToken: 'ref-1',
+      tokenExpiresAt: Date.now() + 3600_000,
+      rolesCheckedAt: Date.now() - 5000,
+    });
+    const session = db.createSession('u1', 60_000);
+    const req = { headers: { cookie: `leylines_session=${session}` } } as any;
+
+    // Initially blocked (no role)
+    const r0 = makeReply();
+    expect(await auth.requireMapAccess(req, r0, 'main', 'view')).toBeNull();
+    expect(r0.statusCode).toBe(403);
+
+    // Officer grants avaread (r-view) in Discord -> force refresh unlocks view without relog!
+    liveRoles = ['r-view'];
+    db.touchRolesCheckedAt('u1', Date.now() - 5000);
+    const r1 = makeReply();
+    const uView = await auth.requireMapAccess(req, r1, 'main', 'view');
+    expect(uView?.access).toBe('view');
+    const r1Edit = makeReply();
+    expect(await auth.requireMapAccess(req, r1Edit, 'main', 'edit')).toBeNull();
+    expect(r1Edit.statusCode).toBe(403);
+
+    // Officer grants avaadd (r-edit) -> edit unlocks automatically
+    liveRoles = ['r-view', 'r-edit'];
+    db.touchRolesCheckedAt('u1', Date.now() - 5000);
+    const r2 = makeReply();
+    const uEdit = await auth.requireMapAccess(req, r2, 'main', 'edit');
+    expect(uEdit?.access).toBe('edit');
+
+    // Officer removes both roles -> user is automatically locked out on next refresh!
+    liveRoles = [];
+    db.touchRolesCheckedAt('u1', Date.now() - 5000);
+    const r3 = makeReply();
+    expect(await auth.requireMapAccess(req, r3, 'main', 'view')).toBeNull();
+    expect(r3.statusCode).toBe(403);
+    expect(await auth.stillHasViewAccess(req, 'main')).toBe(false);
+  });
+
+  it('renews an expired access_token using refresh_token and survives transient Discord 5xx errors', async () => {
+    const db = openDb(':memory:');
+    const cfg = mkCfg();
+
+    let tokenRenewed = false;
+    let failTransient = false;
+    const fetchMock = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/oauth2/token')) {
+        tokenRenewed = true;
+        return new Response(JSON.stringify({ access_token: 'tok-fresh', refresh_token: 'ref-2', expires_in: 3600 }), { status: 200 });
+      }
+      if (failTransient) return new Response('service unavailable', { status: 503 });
+      const authHdr = (init?.headers as Record<string, string>)?.authorization;
+      if (authHdr !== 'Bearer tok-fresh') return new Response('unauthorized', { status: 401 });
+      if (url.endsWith('/users/@me/guilds')) {
+        return new Response(JSON.stringify([{ id: 'g1', owner: false }]), { status: 200 });
+      }
+      if (url.endsWith('/users/@me/guilds/g1/member')) {
+        return new Response(JSON.stringify({ nick: 'Bob', roles: ['r-edit'] }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const auth = createAuth(db, cfg, { roleRefreshTtlMs: 1000, manualRefreshCooldownMs: 0, fetchFn: fetchMock });
+    db.upsertUser({
+      id: 'u2',
+      username: 'bob',
+      discordName: 'Bob',
+      avatar: null,
+      guilds: ['g1'],
+      roles: ['r-view'],
+      guildOwner: false,
+      accessToken: 'tok-expired',
+      refreshToken: 'ref-1',
+      tokenExpiresAt: Date.now() - 10_000,
+      rolesCheckedAt: Date.now() - 5000,
+    });
+    const session = db.createSession('u2', 60_000);
+    const req = { headers: { cookie: `leylines_session=${session}` } } as any;
+
+    const r1 = makeReply();
+    const u = await auth.requireMapAccess(req, r1, 'main', 'edit');
+    expect(tokenRenewed).toBe(true);
+    expect(u?.access).toBe('edit');
+    expect(db.getUser('u2')?.refreshToken).toBe('ref-2');
+
+    // Transient 503 from Discord must NOT falsely kick an authorized user out
+    failTransient = true;
+    db.touchRolesCheckedAt('u2', Date.now() - 5000);
+    const r2 = makeReply();
+    const uDuringOutage = await auth.requireMapAccess(req, r2, 'main', 'edit');
+    expect(uDuringOutage?.access).toBe('edit');
   });
 });
 

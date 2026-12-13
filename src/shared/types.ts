@@ -30,6 +30,8 @@ export interface AuthUser {
 export interface AuthStatus {
   authMode: 'discord' | 'dev';
   user: AuthUser | null;
+  /** True when the session can refresh Discord roles in-place without re-authenticating. */
+  canRefreshRoles?: boolean;
 }
 
 export interface MemberStats {

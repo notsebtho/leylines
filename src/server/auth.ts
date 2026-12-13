@@ -9,6 +9,10 @@ const SESSION_COOKIE = 'leylines_session';
 const STATE_COOKIE = 'leylines_oauth_state';
 const SESSION_TTL_SEC = 30 * 86_400;
 const DISCORD_API = 'https://discord.com/api/v10';
+export const ROLE_REFRESH_TTL_MS = 3 * 60_000;
+const MANUAL_REFRESH_COOLDOWN_MS = 10_000;
+const TOKEN_RENEW_SKEW_MS = 5 * 60_000;
+const TRANSIENT_BACKOFF_MS = 60_000;
 
 const RANK: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2, admin: 3 };
 const maxLevel = (a: AccessLevel, b: AccessLevel): AccessLevel => (RANK[a] >= RANK[b] ? a : b);
@@ -153,12 +157,26 @@ function safeEqual(a: string, b: string): boolean {
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 
-async function discordGet<T>(path: string, accessToken: string): Promise<{ status: number; data: T | null }> {
-  const res = await fetch(`${DISCORD_API}${path}`, {
-    headers: { authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) return { status: res.status, data: null };
-  return { status: res.status, data: (await res.json()) as T };
+async function discordGet<T>(
+  path: string,
+  accessToken: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ status: number; data: T | null }> {
+  try {
+    const res = await fetchFn(`${DISCORD_API}${path}`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return { status: res.status, data: null };
+    return { status: res.status, data: (await res.json()) as T };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+interface DiscordTokenResponse {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
 }
 
 function extractApiKey(req: FastifyRequest): string | null {
@@ -172,26 +190,206 @@ function extractApiKey(req: FastifyRequest): string | null {
   return null;
 }
 
-export function createAuth(db: Db, cfg: AuthConfig) {
+export interface CreateAuthOptions {
+  roleRefreshTtlMs?: number;
+  manualRefreshCooldownMs?: number;
+  fetchFn?: typeof fetch;
+}
+
+export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}) {
+  const roleRefreshTtlMs = opts.roleRefreshTtlMs ?? ROLE_REFRESH_TTL_MS;
+  const manualCooldownMs = opts.manualRefreshCooldownMs ?? MANUAL_REFRESH_COOLDOWN_MS;
+  const fetchFn = opts.fetchFn ?? fetch;
+  const inFlightRefresh = new Map<string, Promise<UserRecord>>();
+
   const resolveSessionUser = (req: FastifyRequest): UserRecord | null => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     return token ? db.getSessionUser(token) : null;
   };
 
-  const resolveForMap = (req: FastifyRequest, mapId: string): { user: AuthUser | null } => {
+  /** Exchange a stored Discord refresh_token for a fresh access_token + refresh_token pair. */
+  const renewDiscordToken = async (
+    refreshToken: string,
+  ): Promise<{ ok: true; accessToken: string; refreshToken: string; tokenExpiresAt: number } | { ok: false; revoked: boolean }> => {
+    if (!cfg.clientId || !cfg.clientSecret) return { ok: false, revoked: false };
+    try {
+      const res = await fetchFn(`${DISCORD_API}/oauth2/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+        }),
+      });
+      if (!res.ok) {
+        return { ok: false, revoked: res.status === 400 || res.status === 401 };
+      }
+      const data = (await res.json()) as DiscordTokenResponse;
+      if (!data.access_token) return { ok: false, revoked: false };
+      return {
+        ok: true,
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || refreshToken,
+        tokenExpiresAt: Date.now() + Math.max(60, Number(data.expires_in ?? 604_800)) * 1000,
+      };
+    } catch {
+      return { ok: false, revoked: false };
+    }
+  };
+
+  /**
+   * Re-fetch a user's Discord guild membership and roles when stale (> roleRefreshTtlMs)
+   * or explicitly requested (subject to manualCooldownMs). Deduplicates concurrent calls per user.
+   */
+  const refreshUserRoles = async (u: UserRecord, refreshOpts?: { force?: boolean }): Promise<UserRecord> => {
+    if (cfg.authMode !== 'discord' || !cfg.guildId) return u;
+    if (!u.accessToken && !u.refreshToken) return u;
+
+    const now = Date.now();
+    const minAge = refreshOpts?.force ? manualCooldownMs : roleRefreshTtlMs;
+    if (now - u.rolesCheckedAt < minAge) return u;
+
+    const existing = inFlightRefresh.get(u.id);
+    if (existing) return existing;
+
+    const run = (async (): Promise<UserRecord> => {
+      const backOff = () => {
+        // Retry in ~60s on transient Discord/network errors without revoking valid access
+        db.touchRolesCheckedAt(u.id, Math.max(0, Date.now() - roleRefreshTtlMs + TRANSIENT_BACKOFF_MS));
+        return db.getUser(u.id) ?? u;
+      };
+      const revokeTokens = () => {
+        return (
+          db.updateUserDiscordAuth(u.id, {
+            guilds: [],
+            roles: [],
+            guildOwner: false,
+            accessToken: null,
+            refreshToken: null,
+            tokenExpiresAt: null,
+            rolesCheckedAt: Date.now(),
+          }) ?? u
+        );
+      };
+
+      let accessToken = u.accessToken;
+      let refreshToken = u.refreshToken;
+      let tokenExpiresAt = u.tokenExpiresAt;
+
+      const tryRenew = async (): Promise<'ok' | 'revoked' | 'transient'> => {
+        if (!refreshToken) return 'revoked';
+        const renewed = await renewDiscordToken(refreshToken);
+        if (!renewed.ok) return renewed.revoked ? 'revoked' : 'transient';
+        accessToken = renewed.accessToken;
+        refreshToken = renewed.refreshToken;
+        tokenExpiresAt = renewed.tokenExpiresAt;
+        return 'ok';
+      };
+
+      // Renew token proactively if missing or close to expiry
+      if (!accessToken || (tokenExpiresAt !== null && Date.now() >= tokenExpiresAt - TOKEN_RENEW_SKEW_MS)) {
+        const r = await tryRenew();
+        if (r === 'revoked') return revokeTokens();
+        if (r === 'transient') return backOff();
+      }
+
+      if (!accessToken) return u;
+
+      let guildsRes = await discordGet<{ id: string; owner?: boolean }[]>('/users/@me/guilds', accessToken, fetchFn);
+      if (guildsRes.status === 401) {
+        const r = await tryRenew();
+        if (r === 'revoked') return revokeTokens();
+        if (r === 'transient' || !accessToken) return backOff();
+        guildsRes = await discordGet<{ id: string; owner?: boolean }[]>('/users/@me/guilds', accessToken, fetchFn);
+        if (guildsRes.status === 401) return revokeTokens();
+      }
+      if (!guildsRes.data) return backOff();
+
+      const guilds = guildsRes.data.map((g) => g.id);
+      const targetGuild = guildsRes.data.find((g) => g.id === cfg.guildId);
+      if (!targetGuild) {
+        // User left or was kicked from the guild
+        return (
+          db.updateUserDiscordAuth(u.id, {
+            guilds,
+            roles: [],
+            guildOwner: false,
+            accessToken,
+            refreshToken,
+            tokenExpiresAt,
+            rolesCheckedAt: Date.now(),
+          }) ?? u
+        );
+      }
+
+      const memRes = await discordGet<{ nick?: string | null; roles?: string[] }>(
+        `/users/@me/guilds/${encodeURIComponent(cfg.guildId)}/member`,
+        accessToken,
+        fetchFn,
+      );
+      if (memRes.status === 403 || memRes.status === 404) {
+        return (
+          db.updateUserDiscordAuth(u.id, {
+            guilds,
+            roles: [],
+            guildOwner: false,
+            accessToken,
+            refreshToken,
+            tokenExpiresAt,
+            rolesCheckedAt: Date.now(),
+          }) ?? u
+        );
+      }
+      if (!memRes.data) return backOff();
+
+      const nextNick = memRes.data.nick?.trim().slice(0, 40);
+      return (
+        db.updateUserDiscordAuth(u.id, {
+          guilds,
+          roles: memRes.data.roles ?? [],
+          guildOwner: Boolean(targetGuild.owner),
+          discordName: nextNick || u.discordName,
+          accessToken,
+          refreshToken,
+          tokenExpiresAt,
+          rolesCheckedAt: Date.now(),
+        }) ?? u
+      );
+    })();
+
+    inFlightRefresh.set(u.id, run);
+    try {
+      return await run;
+    } finally {
+      inFlightRefresh.delete(u.id);
+    }
+  };
+
+  const resolveForMap = async (
+    req: FastifyRequest,
+    mapId: string,
+    refreshOpts?: { force?: boolean },
+  ): Promise<{ user: AuthUser | null; canRefreshRoles: boolean }> => {
     if (cfg.authMode === 'dev') {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       return {
         user: name
           ? { id: name, username: name, discordName: name, ign: null, portalBind: null, homeZone: null, displayName: name, avatarUrl: null, access: 'admin' }
           : null,
+        canRefreshRoles: false,
       };
     }
-    const u = resolveSessionUser(req);
-    if (!u) return { user: null };
+    const rawUser = resolveSessionUser(req);
+    if (!rawUser) return { user: null, canRefreshRoles: false };
+    const u = await refreshUserRoles(rawUser, refreshOpts);
     const rules = db.getAccessRules(mapId);
     const access = evaluateAccess(u, cfg, rules);
-    return { user: toAuthUser(u, access) };
+    return {
+      user: toAuthUser(u, access),
+      canRefreshRoles: Boolean(u.accessToken || u.refreshToken),
+    };
   };
 
   const isApiKeyRequest = (req: FastifyRequest): boolean => {
@@ -201,15 +399,17 @@ export function createAuth(db: Db, cfg: AuthConfig) {
 
   /**
    * Require authentication and minimum access level for a map route.
+   * Automatically refreshes stale Discord roles (~3 min TTL) so role grants and revocations
+   * take effect promptly without requiring users to sign out and back in.
    * Supports API_KEY via `Authorization: Bearer <key>` or `x-api-key: <key>` (grants edit access).
    * Returns null after sending a 401/403 response if unauthorized.
    */
-  const requireMapAccess = (
+  const requireMapAccess = async (
     req: FastifyRequest,
     reply: FastifyReply,
     mapId: string,
     required: Exclude<AccessLevel, 'none'>,
-  ): AuthUser | null => {
+  ): Promise<AuthUser | null> => {
     const providedKey = extractApiKey(req);
     if (providedKey !== null) {
       if (!cfg.apiKey || !safeEqual(providedKey, cfg.apiKey)) {
@@ -234,7 +434,7 @@ export function createAuth(db: Db, cfg: AuthConfig) {
       }
       return { id: name, username: name, discordName: name, ign: null, portalBind: null, homeZone: null, displayName: name, avatarUrl: null, access: 'admin' };
     }
-    const { user } = resolveForMap(req, mapId);
+    const { user } = await resolveForMap(req, mapId);
     if (!user) {
       reply.code(401).send({ error: 'Sign in with Discord first' });
       return null;
@@ -246,12 +446,20 @@ export function createAuth(db: Db, cfg: AuthConfig) {
     return user;
   };
 
+  /** Re-check whether an active SSE stream's user still holds view access (refreshes stale Discord roles). */
+  const stillHasViewAccess = async (req: FastifyRequest, mapId: string): Promise<boolean> => {
+    if (cfg.authMode === 'dev' || isApiKeyRequest(req)) return true;
+    const { user } = await resolveForMap(req, mapId);
+    return Boolean(user && hasAccess(user.access, 'view'));
+  };
+
   const registerRoutes = (app: FastifyInstance) => {
-    app.get<{ Querystring: { map?: string } }>('/api/auth/me', async (req) => {
+    app.get<{ Querystring: { map?: string; refresh?: string } }>('/api/auth/me', async (req) => {
       const mapId = req.query.map || 'main';
       if (cfg.authMode === 'dev') return { authMode: 'dev' as const, user: null };
-      const { user } = resolveForMap(req, mapId);
-      return { authMode: 'discord' as const, user };
+      const force = req.query.refresh === '1' || req.query.refresh === 'true';
+      const { user, canRefreshRoles } = await resolveForMap(req, mapId, { force });
+      return { authMode: 'discord' as const, user, canRefreshRoles };
     });
 
     app.put<{ Body: { ign?: string | null; portalBind?: string | null; homeZone?: string | null }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
@@ -314,8 +522,8 @@ export function createAuth(db: Db, cfg: AuthConfig) {
         return fail('Invalid sign-in state; please try again');
       }
 
-      // Exchange authorization code for an access token
-      const tokenRes = await fetch(`${DISCORD_API}/oauth2/token`, {
+      // Exchange authorization code for an access token + refresh token
+      const tokenRes = await fetchFn(`${DISCORD_API}/oauth2/token`, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -330,17 +538,19 @@ export function createAuth(db: Db, cfg: AuthConfig) {
         req.log.warn({ status: tokenRes.status }, 'Discord token exchange failed');
         return fail('Could not complete Discord sign-in');
       }
-      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      const tokenJson = (await tokenRes.json()) as DiscordTokenResponse;
       if (!tokenJson.access_token) return fail('Discord did not return an access token');
+      const tokenExpiresAt = Date.now() + Math.max(60, Number(tokenJson.expires_in ?? 604_800)) * 1000;
 
       const meRes = await discordGet<{ id: string; username: string; global_name?: string | null; avatar?: string | null }>(
         '/users/@me',
         tokenJson.access_token,
+        fetchFn,
       );
       if (!meRes.data) return fail('Could not load Discord profile');
       const me = meRes.data;
 
-      const guildsRes = await discordGet<{ id: string; owner?: boolean }[]>('/users/@me/guilds', tokenJson.access_token);
+      const guildsRes = await discordGet<{ id: string; owner?: boolean }[]>('/users/@me/guilds', tokenJson.access_token, fetchFn);
       const guildsList = guildsRes.data ?? [];
       const guilds = guildsList.map((g) => g.id);
       const targetGuild = cfg.guildId ? guildsList.find((g) => g.id === cfg.guildId) : undefined;
@@ -351,6 +561,7 @@ export function createAuth(db: Db, cfg: AuthConfig) {
         const memRes = await discordGet<{ nick?: string | null; roles?: string[] }>(
           `/users/@me/guilds/${encodeURIComponent(cfg.guildId)}/member`,
           tokenJson.access_token,
+          fetchFn,
         );
         if (memRes.data) {
           nick = memRes.data.nick ?? null;
@@ -367,6 +578,10 @@ export function createAuth(db: Db, cfg: AuthConfig) {
         guilds,
         roles,
         guildOwner: Boolean(targetGuild?.owner),
+        accessToken: tokenJson.access_token,
+        refreshToken: tokenJson.refresh_token ?? null,
+        tokenExpiresAt,
+        rolesCheckedAt: Date.now(),
       });
 
       const sessionToken = db.createSession(me.id, SESSION_TTL_SEC * 1000);
@@ -382,5 +597,5 @@ export function createAuth(db: Db, cfg: AuthConfig) {
     });
   };
 
-  return { cfg, isApiKeyRequest, requireMapAccess, registerRoutes };
+  return { cfg, isApiKeyRequest, requireMapAccess, stillHasViewAccess, refreshUserRoles, registerRoutes };
 }

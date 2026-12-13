@@ -306,7 +306,8 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .auth-card { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
 .auth-card h1 { margin: 0; }
 .auth-card p { margin: 0; }
-.discord-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #5865f2; color: #fff; text-decoration: none; font-weight: 600; border-radius: 6px; padding: 12px 16px; min-height: 46px; cursor: pointer; }
+.discord-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; background: #5865f2; color: #fff; text-decoration: none; font-weight: 600; border-radius: 6px; padding: 12px 16px; min-height: 46px; cursor: pointer; }
+.discord-btn:disabled { opacity: 0.6; cursor: default; }
 .discord-btn:hover { background: #4752c4; }
 .profile-card { display: flex; align-items: center; gap: 10px; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .profile-info { flex: 1; min-width: 0; }

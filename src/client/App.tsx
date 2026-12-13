@@ -48,6 +48,7 @@ function readAuthError(): string | null {
 export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [authError, setAuthError] = useState<string | null>(() => readAuthError());
+  const [checkingAccess, setCheckingAccess] = useState(false);
   const [conns, setConns] = useState<Connection[]>([]);
   const [now, setNow] = useState(Date.now());
   const [tab, setTab] = useState<Tab>('add');
@@ -98,34 +99,75 @@ export function App() {
     }
   };
 
+  const applyAuth = useCallback((res: AuthStatus, isInitial = false) => {
+    setAuth(res);
+    if (res.user) {
+      setIgnDraft(res.user.ign ?? '');
+      if (res.user.portalBind !== undefined) {
+        const pb = res.user.portalBind && PORTAL_BIND_IDS.has(res.user.portalBind) ? res.user.portalBind : null;
+        setPortalBindState(pb);
+        store.set('rm.portalBind', pb ?? '');
+      }
+      if (res.user.homeZone !== undefined) {
+        const hz = res.user.homeZone && zoneById.has(res.user.homeZone) ? res.user.homeZone : null;
+        setHome(hz);
+        store.set('rm.home', hz ?? '');
+      }
+    }
+    if (isInitial) {
+      if (res.authMode === 'dev') setTab(getUser() ? 'add' : 'settings');
+      else if (res.user && res.user.access === 'view') setTab('route');
+    }
+  }, []);
+
   useEffect(() => {
     api.me()
-      .then((res) => {
-        setAuth(res);
-        if (res.user) {
-          setIgnDraft(res.user.ign ?? '');
-          if (res.user.portalBind !== undefined) {
-            const pb = res.user.portalBind && PORTAL_BIND_IDS.has(res.user.portalBind) ? res.user.portalBind : null;
-            setPortalBindState(pb);
-            store.set('rm.portalBind', pb ?? '');
-          }
-          if (res.user.homeZone !== undefined) {
-            const hz = res.user.homeZone && zoneById.has(res.user.homeZone) ? res.user.homeZone : null;
-            setHome(hz);
-            store.set('rm.home', hz ?? '');
-          }
-        }
-        if (res.authMode === 'dev') setTab(getUser() ? 'add' : 'settings');
-        else if (res.user && res.user.access === 'view') setTab('route');
-      })
+      .then((res) => applyAuth(res, true))
       .catch((e) => {
         setAuthError((e as Error).message);
         setAuth({ authMode: 'discord', user: null });
       });
-  }, []);
+  }, [applyAuth]);
 
   const hasAccess = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && auth.user.access !== 'none'));
   const canEdit = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && (auth.user.access === 'edit' || auth.user.access === 'admin')));
+
+  // Auto-sync Discord role changes without requiring re-login:
+  // - Waiting for role (access === 'none'): check every 20s and on tab focus so access unlocks automatically
+  // - Active session: check every 3 minutes and on tab focus so role grants/revocations take effect promptly
+  useEffect(() => {
+    if (!auth || auth.authMode !== 'discord' || !auth.user) return;
+    const waitingForRole = auth.user.access === 'none';
+    const intervalMs = waitingForRole ? 20_000 : 3 * 60_000;
+    const sync = () => {
+      api.me({ refresh: waitingForRole })
+        .then((res) => applyAuth(res, false))
+        .catch(() => {});
+    };
+    const timer = setInterval(sync, intervalMs);
+    const onFocus = () => { if (document.visibilityState === 'visible') sync(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [auth?.authMode, auth?.user?.id, auth?.user?.access, applyAuth]);
+
+  const checkAccessNow = async () => {
+    if (auth && !auth.canRefreshRoles) {
+      // Pre-upgrade session without stored OAuth tokens: do one Discord OAuth round-trip
+      window.location.href = '/api/auth/discord';
+      return;
+    }
+    setCheckingAccess(true);
+    try {
+      const res = await api.me({ refresh: true });
+      applyAuth(res, false);
+    } catch { /* ignore transient error */ }
+    finally { setCheckingAccess(false); }
+  };
 
   useEffect(() => {
     if (!hasAccess) return;
@@ -252,9 +294,13 @@ export function App() {
               <div className="muted small">@{auth.user.username}</div>
             </div>
           </div>
-          <p className="muted">You're signed in, but this Discord account doesn't have access to this map yet. Make sure you're in the guild Discord server with the required role.</p>
+          <p className="muted">
+            You're signed in, but this Discord account doesn't have access to this map yet. Once you have the required role in Discord, access will unlock here automatically (no need to re-login).
+          </p>
           <div className="row">
-            <a className="discord-btn" href="/api/auth/discord">Check again</a>
+            <button className="discord-btn" disabled={checkingAccess} onClick={checkAccessNow}>
+              {checkingAccess ? 'Checking…' : 'Check again'}
+            </button>
             <button className="secondary" onClick={logout}>Sign out</button>
           </div>
         </div>

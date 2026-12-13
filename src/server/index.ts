@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { openDb } from './db';
-import { createAuth, loadAuthConfig } from './auth';
+import { createAuth, loadAuthConfig, ROLE_REFRESH_TTL_MS } from './auth';
 import { resolveZone, zoneById } from '../shared/zones';
 import { DEFAULT_SIZE, parseTime, SIZES, type PortalSize } from '../shared/parse';
 import type { DeleteReason, NewConnection } from '../shared/types';
@@ -32,18 +32,18 @@ const broadcast = (mapId: string, payload: unknown) => {
 };
 
 app.get<{ Params: { map: string } }>('/api/maps/:map', async (req, reply) => {
-  if (!auth.requireMapAccess(req, reply, req.params.map, 'view')) return;
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
   return db.getMap(req.params.map) ?? reply.code(404).send({ error: 'No such map' });
 });
 
 app.get<{ Params: { map: string } }>('/api/maps/:map/connections', async (req, reply) => {
-  if (!auth.requireMapAccess(req, reply, req.params.map, 'view')) return;
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
   return db.live(req.params.map);
 });
 
 app.post<{ Params: { map: string }; Body: NewConnection }>('/api/maps/:map/connections', async (req, reply) => {
   const { map } = req.params;
-  const user = auth.requireMapAccess(req, reply, map, 'edit');
+  const user = await auth.requireMapAccess(req, reply, map, 'edit');
   if (!user) return;
   const b = req.body ?? ({} as NewConnection);
   const from = zoneById.get(b.from);
@@ -82,7 +82,7 @@ app.post<{ Params: { map: string }; Querystring: { dryRun?: string }; Body: Bulk
   '/api/maps/:map/connections/bulk',
   async (req, reply) => {
     const { map } = req.params;
-    const authUser = auth.requireMapAccess(req, reply, map, 'edit');
+    const authUser = await auth.requireMapAccess(req, reply, map, 'edit');
     if (!authUser) return;
     if (!db.getMap(map)) return reply.code(404).send({ error: 'No such map' });
 
@@ -166,7 +166,7 @@ app.post<{ Params: { map: string }; Querystring: { dryRun?: string }; Body: Bulk
 app.delete<{ Params: { map: string; id: string }; Querystring: { reason?: DeleteReason } }>(
   '/api/maps/:map/connections/:id',
   async (req, reply) => {
-    const user = auth.requireMapAccess(req, reply, req.params.map, 'edit');
+    const user = await auth.requireMapAccess(req, reply, req.params.map, 'edit');
     if (!user) return;
     const reason: DeleteReason = (['collapsed', 'wrong', 'mine'] as const).includes(req.query.reason as DeleteReason)
       ? (req.query.reason as DeleteReason)
@@ -178,20 +178,20 @@ app.delete<{ Params: { map: string; id: string }; Querystring: { reason?: Delete
 );
 
 app.post<{ Params: { map: string }; Body: { ids: number[] } }>('/api/maps/:map/route-used', async (req, reply) => {
-  const user = auth.requireMapAccess(req, reply, req.params.map, 'view');
+  const user = await auth.requireMapAccess(req, reply, req.params.map, 'view');
   if (!user) return;
   db.routeUsed(req.params.map, user.id, (req.body?.ids ?? []).slice(0, 50).map(Number));
   return { ok: true };
 });
 
 app.get<{ Params: { map: string }; Querystring: { days?: string } }>('/api/maps/:map/stats', async (req, reply) => {
-  if (!auth.requireMapAccess(req, reply, req.params.map, 'view')) return;
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
   const days = Math.min(365, Math.max(1, Number(req.query.days ?? 30)));
   return db.stats(req.params.map, Date.now() - days * 86_400_000);
 });
 
-app.get<{ Params: { map: string } }>('/api/maps/:map/stream', (req, reply) => {
-  if (!auth.requireMapAccess(req, reply, req.params.map, 'view')) return;
+app.get<{ Params: { map: string } }>('/api/maps/:map/stream', async (req, reply) => {
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
   reply.hijack();
   reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
   reply.raw.write(': connected\n\n');
@@ -199,8 +199,15 @@ app.get<{ Params: { map: string } }>('/api/maps/:map/stream', (req, reply) => {
   const set = listeners.get(req.params.map) ?? listeners.set(req.params.map, new Set()).get(req.params.map)!;
   set.add(send);
   const ping = setInterval(() => reply.raw.write(': ping\n\n'), 25_000);
+  // Periodically re-verify stream user still has view access so revoked roles stop receiving live updates promptly
+  const roleCheck = setInterval(() => {
+    auth.stillHasViewAccess(req, req.params.map)
+      .then((ok) => { if (!ok) cleanup(); })
+      .catch(() => {});
+  }, ROLE_REFRESH_TTL_MS);
   const cleanup = () => {
     clearInterval(ping);
+    clearInterval(roleCheck);
     set.delete(send);
     closeStreams.delete(cleanup);
     if (!reply.raw.writableEnded) reply.raw.end();

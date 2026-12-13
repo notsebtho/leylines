@@ -15,6 +15,10 @@ export interface UserRecord {
   guilds: string[];
   roles: string[];
   guildOwner: boolean;
+  accessToken: string | null;
+  refreshToken: string | null;
+  tokenExpiresAt: number | null;
+  rolesCheckedAt: number;
   updatedAt: number;
 }
 
@@ -97,6 +101,18 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   if (!userCols.some((c) => c.name === 'home_zone')) {
     db.exec(`alter table users add column home_zone text`);
   }
+  if (!userCols.some((c) => c.name === 'access_token')) {
+    db.exec(`alter table users add column access_token text`);
+  }
+  if (!userCols.some((c) => c.name === 'refresh_token')) {
+    db.exec(`alter table users add column refresh_token text`);
+  }
+  if (!userCols.some((c) => c.name === 'token_expires_at')) {
+    db.exec(`alter table users add column token_expires_at integer`);
+  }
+  if (!userCols.some((c) => c.name === 'roles_checked_at')) {
+    db.exec(`alter table users add column roles_checked_at integer`);
+  }
   db.prepare(`insert or ignore into maps (id,name,owner,created_at) values ('main','Main map','system',?)`).run(Date.now());
 
   const row = (r: any): Connection => ({
@@ -120,6 +136,10 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       guilds: JSON.parse(r.guilds_json || '[]'),
       roles: JSON.parse(r.roles_json || '[]'),
       guildOwner: Boolean(r.guild_owner),
+      accessToken: (r.access_token as string | null) ?? null,
+      refreshToken: (r.refresh_token as string | null) ?? null,
+      tokenExpiresAt: typeof r.token_expires_at === 'number' ? r.token_expires_at : null,
+      rolesCheckedAt: typeof r.roles_checked_at === 'number' ? r.roles_checked_at : (r.updated_at as number),
       updatedAt: r.updated_at,
     };
   };
@@ -140,11 +160,16 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       guilds: string[];
       roles: string[];
       guildOwner: boolean;
+      accessToken?: string | null;
+      refreshToken?: string | null;
+      tokenExpiresAt?: number | null;
+      rolesCheckedAt?: number;
     }): UserRecord {
       const now = Date.now();
+      const checkedAt = u.rolesCheckedAt ?? now;
       db.prepare(
-        `insert into users (id,username,discord_name,avatar,guilds_json,roles_json,guild_owner,updated_at)
-         values (?,?,?,?,?,?,?,?)
+        `insert into users (id,username,discord_name,avatar,guilds_json,roles_json,guild_owner,access_token,refresh_token,token_expires_at,roles_checked_at,updated_at)
+         values (?,?,?,?,?,?,?,?,?,?,?,?)
          on conflict(id) do update set
            username=excluded.username,
            discord_name=excluded.discord_name,
@@ -152,9 +177,71 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
            guilds_json=excluded.guilds_json,
            roles_json=excluded.roles_json,
            guild_owner=excluded.guild_owner,
+           access_token=coalesce(excluded.access_token, users.access_token),
+           refresh_token=coalesce(excluded.refresh_token, users.refresh_token),
+           token_expires_at=coalesce(excluded.token_expires_at, users.token_expires_at),
+           roles_checked_at=excluded.roles_checked_at,
            updated_at=excluded.updated_at`,
-      ).run(u.id, u.username, u.discordName, u.avatar, JSON.stringify(u.guilds), JSON.stringify(u.roles), u.guildOwner ? 1 : 0, now);
+      ).run(
+        u.id,
+        u.username,
+        u.discordName,
+        u.avatar,
+        JSON.stringify(u.guilds),
+        JSON.stringify(u.roles),
+        u.guildOwner ? 1 : 0,
+        u.accessToken ?? null,
+        u.refreshToken ?? null,
+        u.tokenExpiresAt ?? null,
+        checkedAt,
+        now,
+      );
       return userRow(db.prepare(`select * from users where id=?`).get(u.id));
+    },
+    updateUserDiscordAuth(
+      id: string,
+      patch: {
+        guilds?: string[];
+        roles?: string[];
+        guildOwner?: boolean;
+        discordName?: string;
+        accessToken?: string | null;
+        refreshToken?: string | null;
+        tokenExpiresAt?: number | null;
+        rolesCheckedAt: number;
+      },
+    ): UserRecord | null {
+      const cur = this.getUser(id);
+      if (!cur) return null;
+      const now = Date.now();
+      db.prepare(
+        `update users set
+           discord_name=?,
+           guilds_json=?,
+           roles_json=?,
+           guild_owner=?,
+           access_token=?,
+           refresh_token=?,
+           token_expires_at=?,
+           roles_checked_at=?,
+           updated_at=?
+         where id=?`,
+      ).run(
+        patch.discordName ?? cur.discordName,
+        JSON.stringify(patch.guilds ?? cur.guilds),
+        JSON.stringify(patch.roles ?? cur.roles),
+        (patch.guildOwner ?? cur.guildOwner) ? 1 : 0,
+        patch.accessToken !== undefined ? patch.accessToken : cur.accessToken,
+        patch.refreshToken !== undefined ? patch.refreshToken : cur.refreshToken,
+        patch.tokenExpiresAt !== undefined ? patch.tokenExpiresAt : cur.tokenExpiresAt,
+        patch.rolesCheckedAt,
+        now,
+        id,
+      );
+      return this.getUser(id);
+    },
+    touchRolesCheckedAt(id: string, checkedAt: number) {
+      db.prepare(`update users set roles_checked_at=? where id=?`).run(checkedAt, id);
     },
     getUser(id: string): UserRecord | null {
       const r = db.prepare(`select * from users where id=?`).get(id);
