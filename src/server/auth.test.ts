@@ -370,9 +370,14 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     expect(apiRes.silverEarned).toBe(0);
     expect(db.stats('main', 0).find((s) => s.userId === 'api')).toBeUndefined();
 
-    // Disconnected portal NOT linked to HO (Sectun-Qinsom = TNL-183) earns 0 silver
+    // Even if map/user home is set elsewhere, rewards stay strictly anchored to Sectun-Qinsom (TNL-183)
+    db.setHome('main', 'TNL-100');
+    db.setUserHome('u1', 'TNL-100');
+
+    // Disconnected portal NOT linked to Sectun-Qinsom (TNL-183) earns 0 silver
     const disconn = db.upsert('main', 'u1', { from: 'TNL-100', to: 'TNL-101', size: 7, minutesLeft: 240 }, day1);
     expect(disconn.silverEarned).toBe(0);
+    expect(db.rewardsStatus('main', 'u1', day1).hoZoneId).toBe('TNL-183');
 
     // Connecting TNL-001 -> TNL-100 links TNL-100 -> TNL-101 to HO too (inward/bridging scouting awards both!)
     const bridge = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-100', size: 7, minutesLeft: 240 }, day1);

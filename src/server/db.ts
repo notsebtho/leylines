@@ -5,6 +5,7 @@ import type { PortalSize } from '../shared/parse';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
 import { isRoyalWorldZone, zoneById } from '../shared/zones';
 
+export const REWARD_HO_ZONE_ID = DEFAULT_HOME_ID; // Sectun-Qinsom (TNL-183)
 export const CONNECTION_SILVER = 10_000;
 export const DAILY_CONNECTION_CAP = 250_000;
 export const ROYAL_DAILY_BONUS = 500_000;
@@ -422,7 +423,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
           let silverEarned = 0;
           let royalBonus = false;
           if (user !== 'api') {
-            const hoZoneId = (db.prepare(`select home_zone from maps where id=?`).get(mapId) as any)?.home_zone || DEFAULT_HOME_ID;
+            const hoZoneId = REWARD_HO_ZONE_ID;
             const liveRows = db
               .prepare(`select id, from_zone, to_zone, created_by from connections where map_id=? and deleted_at is null and size in (7, 20) and expires_at>? order by id asc`)
               .all(mapId, now) as { id: number; from_zone: string; to_zone: string; created_by: string }[];
@@ -639,7 +640,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
     rewardsStatus(mapId: string, userId: string, now = Date.now()): RewardsStatus {
       const day = utcDay(now);
-      const hoZoneId = (db.prepare(`select home_zone from maps where id=?`).get(mapId) as any)?.home_zone || DEFAULT_HOME_ID;
+      const hoZoneId = REWARD_HO_ZONE_ID;
       const myBalance = Math.max(
         0,
         (db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`).get(mapId, userId) as any)
