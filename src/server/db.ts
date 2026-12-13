@@ -10,6 +10,7 @@ export interface UserRecord {
   portalBind: string | null;
   homeZone: string | null;
   flatView: boolean;
+  showAllTimers: boolean;
   displayName: string;
   avatar: string | null;
   guilds: string[];
@@ -116,6 +117,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   if (!userCols.some((c) => c.name === 'flat_view')) {
     db.exec(`alter table users add column flat_view integer not null default 0`);
   }
+  if (!userCols.some((c) => c.name === 'show_all_timers')) {
+    db.exec(`alter table users add column show_all_timers integer not null default 0`);
+  }
   const eventCols = db.prepare(`pragma table_info(events)`).all() as any[];
   if (!eventCols.some((c) => c.name === 'review_status')) {
     db.exec(`alter table events add column review_status text`);
@@ -145,6 +149,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       portalBind,
       homeZone,
       flatView: Boolean(r.flat_view),
+      showAllTimers: Boolean(r.show_all_timers),
       displayName: discordName || r.username,
       avatar: (r.avatar as string | null) ?? null,
       guilds: JSON.parse(r.guilds_json || '[]'),
@@ -290,6 +295,10 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     },
     setUserFlatView(id: string, flatView: boolean): UserRecord | null {
       db.prepare(`update users set flat_view=?, updated_at=? where id=?`).run(flatView ? 1 : 0, Date.now(), id);
+      return this.getUser(id);
+    },
+    setUserShowAllTimers(id: string, showAllTimers: boolean): UserRecord | null {
+      db.prepare(`update users set show_all_timers=?, updated_at=? where id=?`).run(showAllTimers ? 1 : 0, Date.now(), id);
       return this.getUser(id);
     },
     createSession(userId: string, ttlMs = 30 * 86_400_000): string {

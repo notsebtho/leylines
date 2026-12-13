@@ -145,6 +145,7 @@ function toAuthUser(u: UserRecord, access: AccessLevel): AuthUser {
     portalBind: u.portalBind,
     homeZone: u.homeZone,
     flatView: u.flatView,
+    showAllTimers: u.showAllTimers,
     displayName: u.displayName,
     avatarUrl: avatarUrlOf(u),
     access,
@@ -376,7 +377,7 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       return {
         user: name
-          ? { id: name, username: name, discordName: name, portalBind: null, homeZone: null, flatView: false, displayName: name, avatarUrl: null, access: 'admin' }
+          ? { id: name, username: name, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: name, avatarUrl: null, access: 'admin' }
           : null,
         canRefreshRoles: false,
       };
@@ -420,19 +421,19 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
         reply.code(403).send({ error: 'Admin access required' });
         return null;
       }
-      return { id: 'api', username: 'api', discordName: 'API', portalBind: null, homeZone: null, flatView: false, displayName: 'API', avatarUrl: null, access: 'edit' };
+      return { id: 'api', username: 'api', discordName: 'API', portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: 'API', avatarUrl: null, access: 'edit' };
     }
     if (cfg.authMode === 'dev') {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       // In dev mode, allow read-only GET/stream without a name so the UI loads like before; writes require a name.
       if (!name) {
         if (required === 'view') {
-          return { id: 'dev', username: 'dev', discordName: 'dev', portalBind: null, homeZone: null, flatView: false, displayName: 'dev', avatarUrl: null, access: 'view' };
+          return { id: 'dev', username: 'dev', discordName: 'dev', portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: 'dev', avatarUrl: null, access: 'view' };
         }
         reply.code(401).send({ error: 'Set your name first' });
         return null;
       }
-      return { id: name, username: name, discordName: name, portalBind: null, homeZone: null, flatView: false, displayName: name, avatarUrl: null, access: 'admin' };
+      return { id: name, username: name, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: name, avatarUrl: null, access: 'admin' };
     }
     const { user } = await resolveForMap(req, mapId);
     if (!user) {
@@ -462,7 +463,7 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
       return { authMode: 'discord' as const, user, canRefreshRoles };
     });
 
-    app.put<{ Body: { portalBind?: string | null; homeZone?: string | null; flatView?: boolean }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
+    app.put<{ Body: { portalBind?: string | null; homeZone?: string | null; flatView?: boolean; showAllTimers?: boolean }; Querystring: { map?: string } }>('/api/auth/me', async (req, reply) => {
       if (cfg.authMode === 'dev') return reply.code(400).send({ error: 'Discord sign-in is not enabled' });
       const current = resolveSessionUser(req);
       if (!current) return reply.code(401).send({ error: 'Sign in with Discord first' });
@@ -483,6 +484,9 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
       }
       if (req.body && 'flatView' in req.body) {
         updated = db.setUserFlatView(current.id, Boolean(req.body.flatView));
+      }
+      if (req.body && 'showAllTimers' in req.body) {
+        updated = db.setUserShowAllTimers(current.id, Boolean(req.body.showAllTimers));
       }
       if (!updated) return reply.code(404).send({ error: 'User not found' });
       const mapId = req.query.map || 'main';

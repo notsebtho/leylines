@@ -92,6 +92,7 @@ export function App() {
     return saved && zoneById.has(saved) ? saved : null;
   });
   const [flatView, setFlatViewState] = useState<boolean>(() => store.get('rm.flatView') === '1');
+  const [showAllTimers, setShowAllTimersState] = useState<boolean>(() => store.get('rm.showAllTimers') === '1');
   const [pendingFlags, setPendingFlags] = useState(0);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -145,6 +146,11 @@ export function App() {
         const fv = Boolean(res.user.flatView);
         setFlatViewState(fv);
         store.set('rm.flatView', fv ? '1' : '0');
+      }
+      if (res.user.showAllTimers !== undefined) {
+        const sat = Boolean(res.user.showAllTimers);
+        setShowAllTimersState(sat);
+        store.set('rm.showAllTimers', sat ? '1' : '0');
       }
     }
     if (isInitial) {
@@ -243,6 +249,16 @@ export function App() {
     store.set('rm.flatView', next ? '1' : '0');
     if (auth?.authMode === 'discord' && auth.user) {
       api.updateMe({ flatView: next })
+        .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
+        .catch((e) => alertLine(e));
+    }
+  };
+
+  const saveShowAllTimers = (next: boolean) => {
+    setShowAllTimersState(next);
+    store.set('rm.showAllTimers', next ? '1' : '0');
+    if (auth?.authMode === 'discord' && auth.user) {
+      api.updateMe({ showAllTimers: next })
         .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
         .catch((e) => alertLine(e));
     }
@@ -488,6 +504,13 @@ export function App() {
               </>
             )}
             <ZonePicker label="Your home" value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder="Default: Sectun-Qinsom" />
+            <label className="check">
+              <input type="checkbox" checked={showAllTimers} onChange={(e) => saveShowAllTimers(e.target.checked)} />
+              Show all portal timers on map
+            </label>
+            <p className="muted small">
+              By default, timers only appear on hover and for portals closing in under 2 hours.
+            </p>
           </div>
         )}
       </aside>
@@ -503,6 +526,7 @@ export function App() {
             selected={selected}
             route={activeRoute}
             focus={focus}
+            showAllTimers={showAllTimers}
             hoveredNodeId={hoveredNodeId}
             hoveredConnId={hoveredConnId}
             onHoverNode={setHoveredNodeId}

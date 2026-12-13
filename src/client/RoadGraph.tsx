@@ -35,6 +35,7 @@ interface Props {
   selected: Zone | null;
   route: RouteStep[] | null;
   focus: { id: string; n: number } | null;
+  showAllTimers?: boolean;
   hoveredNodeId: string | null;
   hoveredConnId: number | null;
   onHoverNode: (id: string | null) => void;
@@ -74,6 +75,7 @@ export function RoadGraph({
   selected,
   route,
   focus,
+  showAllTimers = false,
   hoveredNodeId,
   hoveredConnId,
   onHoverNode,
@@ -589,24 +591,25 @@ export function RoadGraph({
     return null;
   }, [hoveredNodeId, hoveredConn, conns]);
 
-  // Screen-space timer pills for portals closing within 2h. Placed at the edge midpoint (or nudged
-  // along the edge) and skipped where they would cover a label or another pill.
+  // Screen-space timer pills for portals closing within 2h (or all live portals when showAllTimers is on).
+  // Sorted by soonest expiry so urgent <2h portals always get placement priority first.
   const timerPills = useMemo(() => {
-    const out: { id: number; x: number; y: number; text: string; size: number }[] = [];
+    const out: { id: number; x: number; y: number; text: string; size: number; urgent: boolean }[] = [];
     const boxes: { x: number; y: number; w: number; h: number }[] = placedLabels.map((l) => l.box);
     const hit = (b: { x: number; y: number; w: number; h: number }) =>
       boxes.some((o) => b.x < o.x + o.w + 2 && b.x + b.w + 2 > o.x && b.y < o.y + o.h + 2 && b.y + b.h + 2 > o.y);
-    const soon = visibleConns
-      .filter((c) => c.id >= 0 && c.expiresAt > now && (c.expiresAt - now) / 60_000 < WARN_MINUTES)
+    const candidates = visibleConns
+      .filter((c) => c.id >= 0 && c.expiresAt > now && (showAllTimers || (c.expiresAt - now) / 60_000 < WARN_MINUTES))
       .sort((a, b) => a.expiresAt - b.expiresAt);
-    for (const c of soon) {
+    for (const c of candidates) {
       const pa = layout.pos.get(c.from);
       const pb = layout.pos.get(c.to);
       if (!pa || !pb) continue;
       const a = toScreen(pa);
       const b = toScreen(pb);
       if (Math.hypot(b.x - a.x, b.y - a.y) < 36) continue;
-      const text = formatExactRemaining((c.expiresAt - now) / 60_000);
+      const minsLeft = (c.expiresAt - now) / 60_000;
+      const text = formatExactRemaining(minsLeft);
       const w = 16 + text.length * 6.4;
       const h = 18;
       for (const t of [0.5, 0.36, 0.64, 0.24, 0.76]) {
@@ -618,12 +621,12 @@ export function RoadGraph({
         if (box.x < 4 || box.y < topInset || box.x + w > px.w - 4 || box.y + h > px.h - bottomInset) continue;
         if (hit(box)) continue;
         boxes.push(box);
-        out.push({ id: c.id, x: cx, y: cy, text, size: c.size });
+        out.push({ id: c.id, x: cx, y: cy, text, size: c.size, urgent: minsLeft < WARN_MINUTES });
         break;
       }
     }
     return out;
-  }, [visibleConns, now, layout, placedLabels, view, px.w, px.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visibleConns, now, showAllTimers, layout, placedLabels, view, px.w, px.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const updatePointerTip = (e: React.PointerEvent | React.MouseEvent) => {
     const r = wrapRef.current?.getBoundingClientRect();
@@ -945,11 +948,11 @@ export function RoadGraph({
         ))}
       </svg>
 
-      {/* Always-visible timers on portals closing within 2h */}
+      {/* Always-visible timers on portals closing within 2h (or all portals when enabled in Settings) */}
       {timerPills.length > 0 && (
         <div className="timer-layer" aria-hidden="true">
           {timerPills.map((t) => (
-            <span key={t.id} className="timer-pill" style={{ left: t.x, top: t.y }}>
+            <span key={t.id} className={`timer-pill ${t.urgent ? 'urgent' : ''}`} style={{ left: t.x, top: t.y }}>
               <i style={{ background: t.size === 20 ? COLOR_20 : COLOR_7 }} />
               {t.text}
             </span>

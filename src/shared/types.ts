@@ -22,6 +22,7 @@ export interface AuthUser {
   portalBind: string | null;
   homeZone: string | null;
   flatView: boolean;
+  showAllTimers: boolean;
   displayName: string;
   avatarUrl: string | null;
   access: AccessLevel;

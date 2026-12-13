@@ -258,14 +258,15 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .lg.soft-lg { background: repeating-linear-gradient(90deg, var(--muted) 0 6px, transparent 6px 9px); }
 .lg.warn-lg { background: radial-gradient(circle, var(--warn) 1.4px, transparent 1.7px) 0 50% / 5px 3px repeat-x; }
 
-/* Always-visible timers on portals closing within 2h */
+/* Timer pills on connections (urgent <2h always shown; all portals when opted in) */
 .timer-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .timer-pill {
   position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 4px;
   height: 18px; padding: 0 6px; border-radius: 9px; white-space: nowrap;
-  background: #2a1513; border: 1px solid #e0574c99; color: #f6b3ab;
+  background: #151820eb; border: 1px solid #ffffff29; color: #d8dce5;
   font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1;
 }
+.timer-pill.urgent { background: #2a1513; border-color: #e0574c99; color: #f6b3ab; }
 .timer-pill i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .sq.hub-sq { width: 10px; height: 10px; background: #d8e0ec; border-radius: 2px; display: inline-block; }
 .dot.exit-dot { width: 10px; height: 10px; background: #5b82b0; border-radius: 50%; display: inline-block; }
