@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
-import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection, RewardsStatus, ZoneNote } from '../shared/types';
+import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
 import { isRoyalWorldZone, zoneById } from '../shared/zones';
@@ -115,9 +115,10 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       id integer primary key,
       map_id text not null references maps(id),
       user_id text not null,
-      kind text not null check (kind in ('connection', 'royal_daily', 'payout')),
+      kind text not null check (kind in ('connection', 'royal_daily', 'payout', 'adjustment')),
       amount integer not null,
       connection_id integer,
+      actor_id text,
       day_utc text not null,
       note text,
       created_at integer not null,
@@ -126,6 +127,33 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     create index if not exists silver_ledger_map_user on silver_ledger(map_id, user_id, revoked_at);
     create index if not exists silver_ledger_map_day on silver_ledger(map_id, kind, day_utc, revoked_at);
   `);
+  // Upgrade any pre-existing silver_ledger table that lacks 'adjustment' in its CHECK constraint or actor_id column
+  const ledgerSchema = (db.prepare(`select sql from sqlite_master where type='table' and name='silver_ledger'`).get() as any)?.sql as string | undefined;
+  if (ledgerSchema && (!ledgerSchema.includes("'adjustment'") || !ledgerSchema.includes('actor_id'))) {
+    db.transaction(() => {
+      db.exec(`alter table silver_ledger rename to silver_ledger_old`);
+      db.exec(`
+        create table silver_ledger (
+          id integer primary key,
+          map_id text not null references maps(id),
+          user_id text not null,
+          kind text not null check (kind in ('connection', 'royal_daily', 'payout', 'adjustment')),
+          amount integer not null,
+          connection_id integer,
+          actor_id text,
+          day_utc text not null,
+          note text,
+          created_at integer not null,
+          revoked_at integer
+        );
+        insert into silver_ledger (id,map_id,user_id,kind,amount,connection_id,actor_id,day_utc,note,created_at,revoked_at)
+        select id,map_id,user_id,kind,amount,connection_id,null,day_utc,note,created_at,revoked_at from silver_ledger_old;
+        drop table silver_ledger_old;
+        create index if not exists silver_ledger_map_user on silver_ledger(map_id, user_id, revoked_at);
+        create index if not exists silver_ledger_map_day on silver_ledger(map_id, kind, day_utc, revoked_at);
+      `);
+    })();
+  }
   // added after the first version: guild home (a Roads hideout zone, usually)
   if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'home_zone')) {
     db.exec(`alter table maps add column home_zone text`);
@@ -677,7 +705,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       };
     },
 
-    recordPayout(mapId: string, userId: string, adminId: string, amount?: number, now = Date.now()): { paid: number; balance: number } {
+    recordPayout(mapId: string, userId: string, adminId: string, amount?: number, now = Date.now(), note?: string): { paid: number; balance: number } {
       return db.transaction(() => {
         const curBal = Math.max(
           0,
@@ -686,11 +714,142 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         );
         const toPay = amount === undefined ? curBal : Math.min(curBal, Math.max(0, Math.round(amount)));
         if (toPay <= 0) return { paid: 0, balance: curBal };
+        const cleanNote = note?.trim().slice(0, 200) || 'In-game payout';
         db.prepare(
-          `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?)`,
-        ).run(mapId, userId, 'payout', -toPay, null, utcDay(now), `Paid by ${adminId}`, now);
+          `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,actor_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?,?)`,
+        ).run(mapId, userId, 'payout', -toPay, null, adminId, utcDay(now), cleanNote, now);
         return { paid: toPay, balance: curBal - toPay };
       })();
+    },
+
+    adjustSilver(
+      mapId: string,
+      userId: string,
+      adminId: string,
+      delta: number,
+      opts: { kind?: 'payout' | 'adjustment'; note?: string; now?: number } = {},
+    ): { ok: true; entry: SilverAuditEntry; balance: number } | { ok: false; error: string } {
+      const amount = Math.round(delta);
+      if (!Number.isFinite(amount) || amount === 0) return { ok: false, error: 'Amount must be non-zero' };
+      const kind: 'payout' | 'adjustment' = opts.kind === 'payout' ? 'payout' : 'adjustment';
+      if (kind === 'payout' && amount > 0) return { ok: false, error: 'Payout amount must be negative' };
+      const now = opts.now ?? Date.now();
+      const note = (opts.note ?? '').trim().slice(0, 200) || (kind === 'payout' ? 'In-game payout' : '');
+      if (kind === 'adjustment' && !note) return { ok: false, error: 'Please include a short reason for the adjustment' };
+
+      return db.transaction(() => {
+        const curBal = Math.max(
+          0,
+          (db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`).get(mapId, userId) as any)
+            .bal as number,
+        );
+        const nextBal = curBal + amount;
+        if (nextBal < 0) {
+          return { ok: false as const, error: `Cannot reduce balance below 0 (current balance: ${curBal.toLocaleString()})` };
+        }
+        const info = db
+          .prepare(
+            `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,actor_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?,?)`,
+          )
+          .run(mapId, userId, kind, amount, null, adminId, utcDay(now), note, now);
+        const row = db
+          .prepare(
+            `select s.id, s.user_id, coalesce(u.discord_name, s.user_id) user_name,
+                    s.kind, s.amount, s.actor_id, coalesce(a.discord_name, s.actor_id, 'Admin') actor_name,
+                    s.note, s.created_at
+             from silver_ledger s
+             left join users u on u.id = s.user_id
+             left join users a on a.id = s.actor_id
+             where s.id=?`,
+          )
+          .get(info.lastInsertRowid) as any;
+        return {
+          ok: true as const,
+          entry: {
+            id: row.id,
+            userId: row.user_id,
+            user: row.user_name,
+            kind: row.kind,
+            amount: row.amount,
+            actorId: row.actor_id ?? null,
+            actor: row.actor_name,
+            note: row.note ?? null,
+            createdAt: row.created_at,
+          },
+          balance: nextBal,
+        };
+      })();
+    },
+
+    silverAudit(mapId: string, opts: { userId?: string; limit?: number } = {}): SilverAuditEntry[] {
+      const limit = Math.min(200, Math.max(1, opts.limit ?? 50));
+      const rows = (opts.userId
+        ? db
+            .prepare(
+              `select s.id, s.user_id, coalesce(u.discord_name, s.user_id) user_name,
+                      s.kind, s.amount, s.actor_id, coalesce(a.discord_name, s.actor_id, 'Admin') actor_name,
+                      s.note, s.created_at
+               from silver_ledger s
+               left join users u on u.id = s.user_id
+               left join users a on a.id = s.actor_id
+               where s.map_id=? and s.user_id=? and s.kind in ('payout','adjustment') and s.revoked_at is null
+               order by s.created_at desc, s.id desc
+               limit ?`,
+            )
+            .all(mapId, opts.userId, limit)
+        : db
+            .prepare(
+              `select s.id, s.user_id, coalesce(u.discord_name, s.user_id) user_name,
+                      s.kind, s.amount, s.actor_id, coalesce(a.discord_name, s.actor_id, 'Admin') actor_name,
+                      s.note, s.created_at
+               from silver_ledger s
+               left join users u on u.id = s.user_id
+               left join users a on a.id = s.actor_id
+               where s.map_id=? and s.kind in ('payout','adjustment') and s.revoked_at is null
+               order by s.created_at desc, s.id desc
+               limit ?`,
+            )
+            .all(mapId, limit)) as any[];
+      return rows.map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        user: r.user_name,
+        kind: r.kind,
+        amount: r.amount,
+        actorId: r.actor_id ?? null,
+        actor: r.actor_name,
+        note: r.note ?? null,
+        createdAt: r.created_at,
+      }));
+    },
+
+    silverMembers(mapId: string): SilverMemberBalance[] {
+      const rows = db
+        .prepare(
+          `select m.user_id,
+                  coalesce(u.discord_name, m.user_id) user_name,
+                  coalesce(b.balance, 0) balance
+           from (
+             select id user_id from users
+             union select distinct user user_id from events where map_id=@m
+             union select distinct user_id from silver_ledger where map_id=@m
+           ) m
+           left join users u on u.id = m.user_id
+           left join (
+             select user_id, sum(amount) balance
+             from silver_ledger
+             where map_id=@m and revoked_at is null
+             group by user_id
+           ) b on b.user_id = m.user_id
+           where m.user_id <> 'api'
+           order by coalesce(b.balance, 0) desc, lower(coalesce(u.discord_name, m.user_id)) asc`,
+        )
+        .all({ m: mapId }) as any[];
+      return rows.map((r) => ({
+        userId: r.user_id,
+        user: r.user_name,
+        balance: Math.max(0, r.balance as number),
+      }));
     },
 
     stats(mapId: string, sinceMs: number): MemberStats[] {

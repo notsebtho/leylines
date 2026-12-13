@@ -63,6 +63,24 @@ export interface RewardsStatus {
   royalClaimedBy: { userId: string; user: string; zoneName: string | null; at: number } | null;
 }
 
+export interface SilverAuditEntry {
+  id: number;
+  userId: string;
+  user: string;
+  kind: 'payout' | 'adjustment';
+  amount: number;
+  actorId: string | null;
+  actor: string;
+  note: string | null;
+  createdAt: number;
+}
+
+export interface SilverMemberBalance {
+  userId: string;
+  user: string;
+  balance: number;
+}
+
 export interface FlagReview {
   id: number;
   connectionId: number | null;

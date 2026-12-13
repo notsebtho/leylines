@@ -252,7 +252,7 @@ app.get<{ Params: { map: string } }>('/api/maps/:map/rewards', async (req, reply
   return db.rewardsStatus(req.params.map, user.id);
 });
 
-app.post<{ Params: { map: string }; Body: { userId?: string; amount?: number } }>('/api/maps/:map/payouts', async (req, reply) => {
+app.post<{ Params: { map: string }; Body: { userId?: string; amount?: number; note?: string } }>('/api/maps/:map/payouts', async (req, reply) => {
   const admin = await auth.requireMapAccess(req, reply, req.params.map, 'admin');
   if (!admin) return;
   const userId = String(req.body?.userId ?? '').trim();
@@ -261,9 +261,38 @@ app.post<{ Params: { map: string }; Body: { userId?: string; amount?: number } }
   if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) {
     return reply.code(400).send({ error: 'amount must be a positive number' });
   }
-  const res = db.recordPayout(req.params.map, userId, admin.id, amount);
+  const res = db.recordPayout(req.params.map, userId, admin.id, amount, Date.now(), req.body?.note);
   return { ok: true, ...res };
 });
+
+app.get<{ Params: { map: string }; Querystring: { userId?: string; limit?: string } }>('/api/maps/:map/silver/audit', async (req, reply) => {
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'admin'))) return;
+  const userId = req.query.userId?.trim() || undefined;
+  const limit = req.query.limit ? Number(req.query.limit) : 50;
+  return {
+    entries: db.silverAudit(req.params.map, { userId, limit: Number.isFinite(limit) ? limit : 50 }),
+    members: db.silverMembers(req.params.map),
+  };
+});
+
+app.post<{ Params: { map: string }; Body: { userId?: string; amount?: number; kind?: 'payout' | 'adjustment'; note?: string } }>(
+  '/api/maps/:map/silver/adjust',
+  async (req, reply) => {
+    const admin = await auth.requireMapAccess(req, reply, req.params.map, 'admin');
+    if (!admin) return;
+    const userId = String(req.body?.userId ?? '').trim();
+    if (!userId) return reply.code(400).send({ error: 'Pick a member first' });
+    if (userId === 'api') return reply.code(400).send({ error: 'Cannot adjust silver for api' });
+    const amount = Number(req.body?.amount);
+    if (!Number.isFinite(amount) || amount === 0) {
+      return reply.code(400).send({ error: 'Enter a non-zero silver amount' });
+    }
+    const kind = req.body?.kind === 'payout' ? 'payout' : 'adjustment';
+    const res = db.adjustSilver(req.params.map, userId, admin.id, amount, { kind, note: req.body?.note });
+    if (!res.ok) return reply.code(400).send({ error: res.error });
+    return { ok: true, entry: res.entry, balance: res.balance };
+  },
+);
 
 app.get<{ Params: { map: string } }>('/api/maps/:map/stream', async (req, reply) => {
   if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;

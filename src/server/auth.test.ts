@@ -442,5 +442,21 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     // Admin payout settles Alice's unpaid balance to 0
     expect(db.recordPayout('main', 'u1', 'adm', undefined, day2 + 1000)).toEqual({ paid: 760_000, balance: 0 });
     expect(db.rewardsStatus('main', 'u1', day2 + 1000).myBalance).toBe(0);
+
+    // Admin manual adjustments (+ and -) with audit trail and overdraft protection
+    expect(db.adjustSilver('main', 'u1', 'adm', 500_000, { kind: 'adjustment', note: '' })).toMatchObject({ ok: false });
+    const bonus = db.adjustSilver('main', 'u1', 'adm', 500_000, { kind: 'adjustment', note: 'Retroactive Royal bonus', now: day2 + 2000 });
+    expect(bonus).toMatchObject({ ok: true, balance: 500_000 });
+    expect(db.adjustSilver('main', 'u1', 'adm', -600_000, { kind: 'payout', note: 'Overpay test', now: day2 + 3000 })).toMatchObject({ ok: false });
+    const partial = db.adjustSilver('main', 'u1', 'adm', -200_000, { kind: 'payout', note: 'Mailed 200k in-game', now: day2 + 4000 });
+    expect(partial).toMatchObject({ ok: true, balance: 300_000 });
+
+    const audit = db.silverAudit('main');
+    expect(audit.slice(0, 3)).toMatchObject([
+      { user: 'Alice', actor: 'Officer', kind: 'payout', amount: -200_000, note: 'Mailed 200k in-game' },
+      { user: 'Alice', actor: 'Officer', kind: 'adjustment', amount: 500_000, note: 'Retroactive Royal bonus' },
+      { user: 'Alice', actor: 'Officer', kind: 'payout', amount: -760_000, note: 'In-game payout' },
+    ]);
+    expect(db.silverMembers('main').find((m) => m.userId === 'u1')).toMatchObject({ user: 'Alice', balance: 300_000 });
   });
 });

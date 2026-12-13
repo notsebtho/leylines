@@ -103,3 +103,15 @@ export function formatSilver(amount: number): string {
   if (abs >= 1_000) return `${sign}${+(abs / 1_000).toFixed(1)}k`;
   return `${sign}${Math.round(abs)}`;
 }
+
+/** Parse a positive silver amount such as "250k", "1.5m", "500,000", or "10000". */
+export function parseSilverInput(raw: string): number | null {
+  const cleaned = raw.trim().toLowerCase().replace(/[,\s_]/g, '');
+  const m = cleaned.match(/^(\d+(?:\.\d+)?)([km])?$/);
+  if (!m) return null;
+  const base = Number(m[1]);
+  if (!Number.isFinite(base) || base <= 0) return null;
+  const mult = m[2] === 'm' ? 1_000_000 : m[2] === 'k' ? 1_000 : 1;
+  const val = Math.round(base * mult);
+  return val > 0 && Number.isSafeInteger(val) ? val : null;
+}

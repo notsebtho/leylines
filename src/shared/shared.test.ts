@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLine, parseTime } from './parse';
+import { parseLine, parseSilverInput, parseTime } from './parse';
 import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, getZoneCodeInfo, resolveZone, searchZones, zoneById, zones } from './zones';
 import { findRoute } from './route';
 import type { Connection } from './types';
@@ -166,5 +166,17 @@ describe('findRoute', () => {
     // Static portals are strictly one-way INTO Brecilien — cannot route out of Brecilien to another Deep Road
     expect(findRoute(BRECILIEN_ID, cieitos, conns, { now })).toBeNull();
     expect(findRoute(hiles, cieitos, conns, { now })).toBeNull();
+  });
+});
+
+describe('parseSilverInput', () => {
+  it('parses shorthand k/m and plain numbers', () => {
+    expect(parseSilverInput('250k')).toBe(250_000);
+    expect(parseSilverInput('1.5M')).toBe(1_500_000);
+    expect(parseSilverInput('500,000')).toBe(500_000);
+    expect(parseSilverInput('10.5k')).toBe(10_500);
+    expect(parseSilverInput('0')).toBeNull();
+    expect(parseSilverInput('-100k')).toBeNull();
+    expect(parseSilverInput('abc')).toBeNull();
   });
 });
