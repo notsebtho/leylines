@@ -103,7 +103,7 @@ export function Stats({ isAdmin, onFlagsChange }: { isAdmin: boolean; onFlagsCha
           </div>
           <div className="rewards-prog">
             <div className="rewards-prog-head small">
-              <span>{hoName} routes today ({formatSilver(rewards.connectionReward)} ea)</span>
+              <span>{hoName} connections today ({formatSilver(rewards.connectionReward)}/ea)</span>
               <b>{formatSilver(rewards.myTodayConnectionSilver)} / {formatSilver(rewards.dailyCap)}</b>
             </div>
             <div className="rewards-bar" role="progressbar" aria-valuenow={capPct} aria-valuemin={0} aria-valuemax={100}>
@@ -118,7 +118,7 @@ export function Stats({ isAdmin, onFlagsChange }: { isAdmin: boolean; onFlagsCha
               </>
             ) : (
               <>
-                <b>Daily Royal ({formatSilver(rewards.royalBonus)}):</b> Open — first to link {hoName} to Royals wins!
+                <b>Daily Royal ({formatSilver(rewards.royalBonus)}):</b> Open — first to link {hoName} to the royal continent wins!
               </>
             )}
           </div>
@@ -141,7 +141,7 @@ export function Stats({ isAdmin, onFlagsChange }: { isAdmin: boolean; onFlagsCha
               <th title="Fixed someone's timer or size">Fix</th>
               <th title="Times others routed through their portals">Use</th>
               <th title="Entries not confirmed wrong by an admin">Acc</th>
-              <th title="Current unpaid silver balance (10k/HO route up to 250k/UTC day + 500k daily Royal)">Silver</th>
+              <th title={`Current unpaid silver balance (10k/ea connected to ${hoName}, up to 250k/UTC day + 500k daily Royal)`}>Silver</th>
             </tr>
           </thead>
           <tbody>
