@@ -4,6 +4,11 @@ export const SIZES = [7, 20] as const;
 export type PortalSize = (typeof SIZES)[number];
 export const DEFAULT_SIZE: PortalSize = 7;
 
+/** Players call them blue and gold portals; 7 and 20 are their charge counts. */
+export const PORTAL_NAME: Record<PortalSize, string> = { 7: 'Blue', 20: 'Gold' };
+export const portalName = (size: number) => PORTAL_NAME[size as PortalSize] ?? `Size ${size}`;
+const SIZE_WORDS: Record<string, PortalSize> = { b: 7, blue: 7, g: 20, gold: 20 };
+
 /**
  * Parse a time-left string into minutes.
  * Accepts 4:12, 4h12, 4h12m, 4h, 45m, 412 (h + mm), 0:45.
@@ -53,6 +58,7 @@ export function parseLine(line: string): LineParse {
       const t = parseTime(w);
       if (t !== null) { minutes = t; continue; }
     }
+    if (SIZE_WORDS[w.toLowerCase()]) { size = SIZE_WORDS[w.toLowerCase()]; continue; }
     if (/^\d+$/.test(w)) {
       if (SIZES.includes(+w as PortalSize)) { size = +w as PortalSize; continue; }
       if (+w === 2) { invalidSize = true; continue; }
@@ -63,7 +69,7 @@ export function parseLine(line: string): LineParse {
   const toOptions = toQuery ? searchZones(toQuery, { limit: 5 }) : [];
   const from = fromQuery ? searchZones(fromQuery, { limit: 1 })[0] : undefined;
   const res: LineParse = { fromQuery, toQuery, minutes, size, from, to: toOptions[0], toOptions };
-  if (invalidSize) res.error = 'Size 2 portals are not supported; use 7 or 20';
+  if (invalidSize) res.error = 'Size 2 portals are gone; use blue (7) or gold (20)';
   else if (!toQuery) res.error = 'Type a zone name';
   else if (!res.to) res.error = `No zone matches "${toQuery}"`;
   else if (fromQuery && !from) res.error = `No zone matches "${fromQuery}"`;

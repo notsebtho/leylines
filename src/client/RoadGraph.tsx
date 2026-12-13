@@ -22,7 +22,8 @@ import {
   type RoadLayoutState,
 } from './roadLayout';
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
-import { formatExactRemaining, getEdgeVisual } from './edgeStyle';
+import { COLOR_7, COLOR_20, formatExactRemaining, getEdgeVisual, WARN_MINUTES } from './edgeStyle';
+import { portalName } from '../shared/parse';
 import { BlackMarketRoadGlyph, CITY_MARKERS, CityGlyph, RoyalRoadGlyph } from './RoyalCityIcon';
 import { ZoneName } from './ZoneName';
 
@@ -533,6 +534,42 @@ export function RoadGraph({
     return null;
   }, [hoveredNodeId, hoveredConn, conns]);
 
+  // Screen-space timer pills for portals closing within 2h. Placed at the edge midpoint (or nudged
+  // along the edge) and skipped where they would cover a label or another pill.
+  const timerPills = useMemo(() => {
+    const out: { id: number; x: number; y: number; text: string; size: number }[] = [];
+    const boxes: { x: number; y: number; w: number; h: number }[] = placedLabels.map((l) => l.box);
+    const hit = (b: { x: number; y: number; w: number; h: number }) =>
+      boxes.some((o) => b.x < o.x + o.w + 2 && b.x + b.w + 2 > o.x && b.y < o.y + o.h + 2 && b.y + b.h + 2 > o.y);
+    const soon = visibleConns
+      .filter((c) => c.id >= 0 && c.expiresAt > now && (c.expiresAt - now) / 60_000 < WARN_MINUTES)
+      .sort((a, b) => a.expiresAt - b.expiresAt);
+    for (const c of soon) {
+      const pa = layout.pos.get(c.from);
+      const pb = layout.pos.get(c.to);
+      if (!pa || !pb) continue;
+      const a = toScreen(pa);
+      const b = toScreen(pb);
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 36) continue;
+      const text = formatExactRemaining((c.expiresAt - now) / 60_000);
+      const w = 16 + text.length * 6.4;
+      const h = 18;
+      for (const t of [0.5, 0.36, 0.64, 0.24, 0.76]) {
+        const cx = a.x + (b.x - a.x) * t;
+        const cy = a.y + (b.y - a.y) * t;
+        const box = { x: cx - w / 2, y: cy - h / 2, w, h };
+        const topInset = px.h > 260 ? 52 : 4; // clear of the toolbar
+        const bottomInset = px.h > 260 ? 44 : 4; // clear of the legend
+        if (box.x < 4 || box.y < topInset || box.x + w > px.w - 4 || box.y + h > px.h - bottomInset) continue;
+        if (hit(box)) continue;
+        boxes.push(box);
+        out.push({ id: c.id, x: cx, y: cy, text, size: c.size });
+        break;
+      }
+    }
+    return out;
+  }, [visibleConns, now, layout, placedLabels, view, px.w, px.h]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const updatePointerTip = (e: React.PointerEvent | React.MouseEvent) => {
     const r = wrapRef.current?.getBoundingClientRect();
     if (!r) return;
@@ -724,7 +761,7 @@ export function RoadGraph({
                         <circle
                           r={rMap * 1.75}
                           fill="none"
-                          stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
+                          stroke={isSelected ? '#f8fafc' : isOnRoute ? '#ffffff' : '#93c5fd'}
                           strokeWidth={2}
                           vectorEffect="non-scaling-stroke"
                         />
@@ -736,7 +773,7 @@ export function RoadGraph({
                           height={rMap * 2.96}
                           rx={rMap * 0.45}
                           fill="none"
-                          stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
+                          stroke={isSelected ? '#f8fafc' : isOnRoute ? '#ffffff' : '#93c5fd'}
                           strokeWidth={2}
                           vectorEffect="non-scaling-stroke"
                         />
@@ -746,14 +783,14 @@ export function RoadGraph({
                       <RoyalRoadGlyph
                         r={rMap * 1.38}
                         opacity={meta.dimmed ? 0.38 : 0.98}
-                        stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
+                        stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#14161a'}
                         strokeWidth={isHome || isCurrent ? 2.4 : 1.6}
                       />
                     ) : isRoyalRedHub ? (
                       <BlackMarketRoadGlyph
                         r={rMap * 1.38}
                         opacity={meta.dimmed ? 0.38 : 0.98}
-                        stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#ef5350'}
+                        stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#ef5350'}
                         strokeWidth={isHome || isCurrent ? 2.6 : 2.1}
                       />
                     ) : (
@@ -765,7 +802,7 @@ export function RoadGraph({
                         rx={rMap * 0.35}
                         fill={hubFill}
                         fillOpacity={meta.dimmed ? 0.32 : 0.96}
-                        stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
+                        stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#14161a'}
                         strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -780,7 +817,7 @@ export function RoadGraph({
                       <circle
                         r={rMap * 2.0}
                         fill="none"
-                        stroke={isOnRoute ? '#f5d478' : '#f8fafc'}
+                        stroke={isOnRoute ? '#ffffff' : '#f8fafc'}
                         strokeWidth={2}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -793,7 +830,7 @@ export function RoadGraph({
                       <circle
                         r={rMap * 1.48}
                         fill="none"
-                        stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
+                        stroke={isSelected ? '#f8fafc' : isOnRoute ? '#ffffff' : '#93c5fd'}
                         strokeWidth={2}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -802,7 +839,7 @@ export function RoadGraph({
                       r={rMap}
                       fill={WORLD_FILL[z.color] ?? '#94a3b8'}
                       fillOpacity={meta.dimmed ? 0.32 : 0.96}
-                      stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
+                      stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#14161a'}
                       strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
                       vectorEffect="non-scaling-stroke"
                     />
@@ -852,6 +889,18 @@ export function RoadGraph({
           </text>
         ))}
       </svg>
+
+      {/* Always-visible timers on portals closing within 2h */}
+      {timerPills.length > 0 && (
+        <div className="timer-layer" aria-hidden="true">
+          {timerPills.map((t) => (
+            <span key={t.id} className="timer-pill" style={{ left: t.x, top: t.y }}>
+              <i style={{ background: t.size === 20 ? COLOR_20 : COLOR_7 }} />
+              {t.text}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Empty state */}
       {conns.length === 0 && (
@@ -944,7 +993,7 @@ export function RoadGraph({
                       <li key={c.id}>
                         <i className={`dot-sz ${c.size === 20 ? 's20' : 's7'}`} />
                         <span>{other ? <ZoneName zone={other} /> : '?'}</span>
-                        <b className={left < 120 ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
+                        <b className={left < WARN_MINUTES ? 'warn-time' : ''}>{formatExactRemaining(left)}</b>
                       </li>
                     );
                   })}
@@ -973,9 +1022,9 @@ export function RoadGraph({
                 <>
                   <div className="tip-meta">
                     <i className={`dot-sz ${tooltip.conn.size === 20 ? 's20' : 's7'}`} />
-                    <span>{tooltip.conn.size}-man</span>
+                    <span>{portalName(tooltip.conn.size)} ({tooltip.conn.size} charges)</span>
                     <span>·</span>
-                    <b className={(tooltip.conn.expiresAt - now) / 60_000 < 120 ? 'warn-time' : ''}>
+                    <b className={(tooltip.conn.expiresAt - now) / 60_000 < WARN_MINUTES ? 'warn-time' : ''}>
                       {formatExactRemaining((tooltip.conn.expiresAt - now) / 60_000)}
                     </b>
                   </div>
@@ -997,17 +1046,18 @@ export function RoadGraph({
         </div>
       )}
 
-      {/* Small legend: blue = 7-man, yellow = 20-man, <2h fade, hub vs R/RR crowns vs exit shapes */}
+      {/* Legend: portal type by color, time left by line style, then node shapes */}
       <div className="legend">
-        <span><i className="lg s7" />7-man</span>
-        <span><i className="lg s20" />20-man</span>
+        <span><i className="lg s7" />Blue</span>
+        <span><i className="lg s20" />Gold</span>
+        <span><i className="lg soft-lg" />&lt;4h</span>
         <span><i className="lg warn-lg" />&lt;2h</span>
         <span><i className="sq hub-sq" />Hub</span>
-        <span title="R - Royal (Royal continent road)">
-          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><RoyalRoadGlyph r={8.5} /></svg>R
+        <span title="Royal road: links to the Royal continent">
+          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><RoyalRoadGlyph r={8.5} /></svg>Royal
         </span>
-        <span title="RR - Royal Red (Caerleon / Black Market road)">
-          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><BlackMarketRoadGlyph r={8.5} /></svg>RR
+        <span title="Royal red road: links to Caerleon (Black Market)">
+          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><BlackMarketRoadGlyph r={8.5} /></svg>Caerleon
         </span>
         <span><i className="dot exit-dot" />Exit</span>
       </div>

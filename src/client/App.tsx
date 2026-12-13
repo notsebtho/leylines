@@ -3,7 +3,7 @@ import { zoneById, type Zone } from '../shared/zones';
 import type { AuthStatus, Connection } from '../shared/types';
 import { PORTAL_BIND_IDS, PORTAL_BINDS, type RouteStep } from '../shared/route';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
-import { formatMinutes } from '../shared/parse';
+import { formatMinutes, portalName } from '../shared/parse';
 import type { Pt } from './layout';
 import { api, getUser } from './api';
 import { Entry, type EntryMode } from './Entry';
@@ -22,8 +22,32 @@ const store = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-type Tab = 'add' | 'route' | 'zone' | 'stats' | 'settings';
-const TAB_LABEL: Record<Tab, string> = { add: 'Add', route: 'Route', zone: 'Zone', stats: 'Stats', settings: 'Settings' };
+type Tab = 'add' | 'map' | 'route' | 'zone' | 'stats' | 'settings';
+const TAB_LABEL: Record<Tab, string> = { add: 'Add', map: 'Map', route: 'Route', zone: 'Zone', stats: 'Stats', settings: 'Settings' };
+const TAB_ICON: Record<Tab, string> = {
+  add: 'M12 5v14M5 12h14',
+  map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
+  route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15V9a4 4 0 0 1 4-4h4M18 9v6a4 4 0 0 1-4 4h-4',
+  zone: 'M12 3l9 9-9 9-9-9z',
+  stats: 'M5 20V10M12 20V4M19 20v-7',
+  settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
+};
+const PHONE_QUERY = '(max-width: 760px)';
+
+function usePhone() {
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE_QUERY);
+    const on = () => setPhone(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return phone;
+}
+
+export function Mark({ size = 22 }: { size?: number }) {
+  return <img className="mark" src="/icon.svg" width={size} height={size} alt="" />;
+}
 const ACCESS_LABEL = { none: 'No access', view: 'Viewer', edit: 'Editor', admin: 'Admin' } as const;
 
 function DiscordIcon() {
@@ -73,7 +97,8 @@ export function App() {
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<number | null>(null);
-  const [showContinent, setShowContinent] = useState(true);
+  const phone = usePhone();
+  const [showContinent, setShowContinent] = useState(() => !window.matchMedia(PHONE_QUERY).matches);
   const [anchorsA, setAnchorsA] = useState<Map<string, Pt>>(() => new Map());
   const [anchorsB, setAnchorsB] = useState<Map<string, Pt>>(() => new Map());
   const workspaceRef = useRef<HTMLElement>(null);
@@ -98,6 +123,11 @@ export function App() {
         .catch((e) => alertLine(e));
     }
   };
+
+  // Phone map strip follows where you are.
+  useEffect(() => {
+    if (phone && from) center(from.id);
+  }, [phone, from?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const applyAuth = useCallback((res: AuthStatus, isInitial = false) => {
     setAuth(res);
@@ -257,7 +287,7 @@ export function App() {
     return (
       <div className="auth-screen">
         <div className="auth-card">
-          <h1>Leylines</h1>
+          <h1><Mark /> Leylines</h1>
           <p className="muted">Loading…</p>
         </div>
       </div>
@@ -268,7 +298,7 @@ export function App() {
     return (
       <div className="auth-screen">
         <div className="auth-card">
-          <h1>Leylines</h1>
+          <h1><Mark /> Leylines</h1>
           <p className="muted">Roads of Avalon mapper. Sign in with Discord to access the map.</p>
           {authError && <p className="err">{authError}</p>}
           <a className="discord-btn" href="/api/auth/discord">
@@ -283,7 +313,7 @@ export function App() {
     return (
       <div className="auth-screen">
         <div className="auth-card">
-          <h1>Leylines</h1>
+          <h1><Mark /> Leylines</h1>
           <div className="profile-card">
             {auth.user.avatarUrl
               ? <img className="avatar" src={auth.user.avatarUrl} alt="" />
@@ -313,6 +343,7 @@ export function App() {
   const effectiveHomeZone = zoneById.get(effectiveHome) ?? null;
   const tabs: Tab[] = [
     ...(canEdit ? (['add'] as Tab[]) : []),
+    ...(phone ? (['map'] as Tab[]) : []),
     'route',
     ...(selected ? (['zone'] as Tab[]) : []),
     'stats',
@@ -321,15 +352,18 @@ export function App() {
   const activeTab = tabs.includes(tab) ? tab : tabs[0];
 
   return (
-    <div className="app">
+    <div className={`app ${phone ? 'phone' : ''} tab-${activeTab}`}>
       <aside className="panel">
         <header>
-          <h1>Leylines</h1>
-          <span className="muted">{live.length} portals open</span>
+          <h1><Mark /> Leylines</h1>
+          <span className="muted small">{live.length} portals open</span>
         </header>
         <nav className="tabs">
           {tabs.map((t) => (
-            <button key={t} className={t === activeTab ? 'on' : ''} onClick={() => setTab(t)}>{TAB_LABEL[t]}</button>
+            <button key={t} className={t === activeTab ? 'on' : ''} onClick={() => setTab(t)} aria-current={t === activeTab ? 'page' : undefined}>
+              <svg className="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ICON[t]} /></svg>
+              <span>{TAB_LABEL[t]}</span>
+            </button>
           ))}
         </nav>
         {activeTab === 'add' && canEdit && (
@@ -351,7 +385,7 @@ export function App() {
                           <button className="link" onClick={() => { setSelected(other); setFrom(other); center(other.id); }} title="Go there">
                             <ZoneBadge zone={other} compact />
                           </button>
-                          <small>{formatMinutes((c.expiresAt - now) / 60_000)} · {c.size} · {c.createdBy}</small>
+                          <small>{formatMinutes((c.expiresAt - now) / 60_000)} · {portalName(c.size)} · {c.createdBy}</small>
                           <span className="acts">
                             <button className="ghost" title="Portal closed" onClick={() => api.remove(c.id, 'collapsed')}>Closed</button>
                             <button className="ghost" title="This entry was never right" onClick={() => api.remove(c.id, 'wrong')}>Wrong</button>
@@ -450,7 +484,7 @@ export function App() {
                   </div>
                 </div>
                 <p className="muted small">
-                  {mode === 'form' ? 'Pick zones from a list, then enter the time and size.' : 'One line: zone words, time left, optional size (7 if left out). Example: qii nus 4:12. Start with "zone >" to set where you are.'}
+                  {mode === 'form' ? 'Pick zones from a list, then enter the time left and portal type.' : 'One line: zone words, time left, and g for a gold portal (blue if left out). Example: qii nus 4:12 g. Start with "zone >" to set where you are.'}
                 </p>
               </>
             )}

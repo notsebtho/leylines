@@ -328,7 +328,7 @@ export function ContinentPanel({
                   cx={pt.x}
                   cy={pt.y}
                   r={(isTouch || isEnd ? 5.5 : 3.2) / ppu}
-                  fill={isEnd ? '#fef3c7' : '#f5d478'}
+                  fill={isEnd ? '#e8e1cf' : '#ffffff'}
                   stroke="#111318"
                   strokeWidth={1.3}
                   vectorEffect="non-scaling-stroke"
@@ -364,7 +364,7 @@ export function ContinentPanel({
                   <circle
                     r={r * 1.75}
                     fill="none"
-                    stroke={isHi ? '#ffffff' : '#f5d478'}
+                    stroke={isHi ? '#ffffff' : '#ffffff'}
                     strokeWidth={2}
                     vectorEffect="non-scaling-stroke"
                   />
@@ -410,7 +410,7 @@ export function ContinentPanel({
                   <circle
                     r={r * 1.55}
                     fill="none"
-                    stroke={isHi ? '#ffffff' : '#f5d478'}
+                    stroke={isHi ? '#ffffff' : '#ffffff'}
                     strokeWidth={2}
                     vectorEffect="non-scaling-stroke"
                   />

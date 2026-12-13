@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Zone } from '../shared/zones';
-import { DEFAULT_SIZE, SIZES, formatMinutes, parseLine, type PortalSize } from '../shared/parse';
+import { DEFAULT_SIZE, SIZES, formatMinutes, parseLine, parseTime, portalName, type PortalSize } from '../shared/parse';
 import { api } from './api';
 import { ZonePicker } from './ZonePicker';
 import { ZoneBadge } from './ZoneBadge';
@@ -29,7 +29,7 @@ function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
     setBusy(true);
     try {
       const r = await api.add({ from: src.id, to: to.id, size, minutesLeft: minutes, seenMinutesAgo: seenAgo });
-      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, size ${size}` });
+      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, ${portalName(size).toLowerCase()}` });
       setFrom(src);
       return true;
     } catch (e) {
@@ -58,10 +58,39 @@ export function Entry({ mode, from, setFrom }: Props) {
   return mode === 'form' ? <FormEntry from={from} setFrom={setFrom} /> : <LineEntry from={from} setFrom={setFrom} />;
 }
 
+/** Accepts 4:12, 4h12, 412, 45m, plus a bare number of minutes (e.g. 45) when it can't be h+mm. */
+function parseTimeField(v: string): number | null {
+  const t = parseTime(v.replace(/\s+/g, ''));
+  if (t !== null) return t;
+  const m = v.trim().match(/^(\d{1,2})\s+(\d{1,2})$/); // "4 12"
+  if (m && +m[2] < 60) return +m[1] * 60 + +m[2];
+  if (/^\d{1,2}$/.test(v.trim())) return +v.trim(); // "45" = 45 minutes
+  return null;
+}
+
+export function SizeToggle({ value, onChange }: { value: PortalSize; onChange: (s: PortalSize) => void }) {
+  return (
+    <div className="seg size-seg" role="radiogroup" aria-label="Portal type">
+      {SIZES.map((s) => (
+        <button
+          type="button"
+          role="radio"
+          aria-checked={s === value}
+          key={s}
+          className={`${s === value ? 'on' : ''} ${s === 20 ? 'gold' : 'blue'}`}
+          onClick={() => onChange(s)}
+        >
+          <b>{portalName(s)}</b>
+          <small>{s}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
   const [to, setTo] = useState<Zone | null>(null);
-  const [h, setH] = useState('');
-  const [m, setM] = useState('');
+  const [time, setTime] = useState('');
   const [size, setSize] = useState<PortalSize>(() => {
     try {
       const saved = Number(localStorage.getItem('rm.size'));
@@ -69,41 +98,57 @@ function FormEntry({ from, setFrom }: Omit<Props, 'mode'>) {
     } catch { return DEFAULT_SIZE; }
   });
   const [seen, setSeen] = useState(0);
+  const fromRef = useRef<HTMLInputElement>(null);
   const toRef = useRef<HTMLInputElement>(null);
-  const hRef = useRef<HTMLInputElement>(null);
+  const timeRef = useRef<HTMLInputElement>(null);
   const { save, status, busy } = useSave(from, setFrom);
   useEffect(() => { try { localStorage.setItem('rm.size', String(size)); } catch { /* private mode */ } }, [size]);
 
-  const minutes = (Number(h) || 0) * 60 + (Number(m) || 0);
+  // Coming back from the game: put the cursor where the next thing gets typed.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (document.activeElement && document.activeElement !== document.body) return;
+      (from ? (to ? timeRef : toRef) : fromRef).current?.focus();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [from, to]);
+
+  const minutes = parseTimeField(time);
   const submit = async () => {
-    if (!to || minutes <= 0) return;
+    if (!to || !minutes || minutes <= 0) return;
     if (await save(to, minutes, size, seen)) {
-      setTo(null); setH(''); setM(''); setSeen(0);
+      setTo(null); setTime(''); setSeen(0);
       toRef.current?.focus();
     }
   };
 
   return (
     <form className="entry" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <ZonePicker label="From" value={from} onChange={setFrom} placeholder="Where you are" onPicked={() => toRef.current?.focus()} />
-      <ZonePicker ref={toRef} label="To" value={to} onChange={setTo} placeholder="Type 2–3 letters" onPicked={() => hRef.current?.focus()} />
+      <ZonePicker ref={fromRef} label="From" value={from} onChange={setFrom} placeholder="Where you are" onPicked={() => toRef.current?.focus()} />
+      <ZonePicker ref={toRef} label="To" value={to} onChange={setTo} placeholder="Type 2–3 letters" onPicked={() => timeRef.current?.focus()} />
       <div className="row">
-        <label className="field"><span>Hours</span>
-          <input ref={hRef} inputMode="numeric" value={h} maxLength={2} onChange={(e) => setH(e.target.value.replace(/\D/g, ''))} placeholder="4" />
+        <label className="field"><span>Time left</span>
+          <input
+            ref={timeRef}
+            inputMode="numeric"
+            autoComplete="off"
+            value={time}
+            onChange={(e) => setTime(e.target.value.replace(/[^0-9:hm ]/gi, ''))}
+            placeholder="4:12"
+            aria-describedby="time-hint"
+          />
+          <small id="time-hint" className={`hint ${time && minutes === null ? 'err' : ''}`}>
+            {time ? (minutes !== null ? formatMinutes(minutes) : 'Try 4:12 or 412') : '\u00a0'}
+          </small>
         </label>
-        <label className="field"><span>Minutes</span>
-          <input inputMode="numeric" value={m} maxLength={2} onChange={(e) => setM(e.target.value.replace(/\D/g, ''))} placeholder="12" />
-        </label>
-      </div>
-      <div className="field"><span>Size</span>
-        <div className="seg">
-          {SIZES.map((s) => (
-            <button type="button" key={s} className={s === size ? 'on' : ''} onClick={() => setSize(s)}>{s}</button>
-          ))}
+        <div className="field"><span>Portal</span>
+          <SizeToggle value={size} onChange={setSize} />
         </div>
       </div>
       <SeenAgo value={seen} onChange={setSeen} />
-      <button className="primary" disabled={busy || !to || !from || minutes <= 0}>Save</button>
+      <button className="primary" disabled={busy || !to || !from || !minutes}>Save portal</button>
       {status && <p className={status.ok ? 'ok' : 'err'}>{status.text}</p>}
     </form>
   );
@@ -127,7 +172,7 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
     >
       <div className="from-line">From {src ? <ZoneBadge zone={src} compact /> : <em>type "zone &gt;" first, or pick on the map</em>}</div>
       <label className="field">
-        <span>Zone, time left, size (7 if left out)</span>
+        <span>Zone, time left, g for gold (blue if left out)</span>
         <input
           autoFocus
           autoComplete="off"
@@ -143,7 +188,7 @@ function LineEntry({ from, setFrom }: Omit<Props, 'mode'>) {
         <div className="preview">
           {p.to ? <>→ <ZoneBadge zone={p.to} compact /></> : null}
           {p.minutes !== null && <span>{formatMinutes(p.minutes)}</span>}
-          <span>size {p.size}</span>
+          <span className={`size-tag ${p.size === 20 ? 'gold' : 'blue'}`}>{portalName(p.size)}</span>
           {p.toOptions.length > 1 && (
             <div className="alts">also: {p.toOptions.slice(1, 4).map((z) => z.name).join(', ')}</div>
           )}

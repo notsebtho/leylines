@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, BRECILIEN_STATIC_ROAD_SET, getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
-import { formatMinutes } from '../shared/parse';
+import { formatMinutes, portalName } from '../shared/parse';
 import type { Connection } from '../shared/types';
 import { ZoneBadge } from './ZoneBadge';
 import { ZoneName } from './ZoneName';
@@ -410,7 +410,7 @@ export function ZonePanel({ zone, conns, now, isHome, onRouteTo, onSetHome, onPi
               return (
                 <li key={c.id}>
                   <button className="link" onClick={() => onPick(other)}><ZoneBadge zone={other} compact /></button>
-                  <small> {formatMinutes((c.expiresAt - now) / 60_000)}, size {c.size}</small>
+                  <small> {formatMinutes((c.expiresAt - now) / 60_000)}, {portalName(c.size).toLowerCase()}</small>
                 </li>
               );
             })}

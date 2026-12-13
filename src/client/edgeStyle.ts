@@ -1,11 +1,13 @@
 import type { Connection } from '../shared/types';
 
-export const COLOR_7 = '#4f9cf9';
-export const COLOR_20 = '#e5b84b';
-export const COLOR_WARN = '#e88b3a'; // < 2h expiry warning (amber-orange; never red/purple)
-export const COLOR_GHOST = '#8a7460'; // recently expired ghost (<= 5 min)
+export const COLOR_7 = '#5b8fd9'; // blue portal (7 charges)
+export const COLOR_20 = '#d1a94a'; // gold portal (20 charges)
+export const COLOR_WARN = '#e0574c'; // < 2h: red dotted line, timer always shown
+export const COLOR_GHOST = '#6b6f78'; // recently expired ghost (<= 5 min)
 
 export const WARN_MINUTES = 120;
+/** Softer warning: < 4h keeps the portal color but switches to a dashed line. */
+export const SOFT_WARN_MINUTES = 240;
 export const GHOST_MINUTES = 5;
 
 export interface EdgeVisual {
@@ -19,10 +21,11 @@ export interface EdgeVisual {
 }
 
 /**
- * Encode portal size (blue = 7-man, yellow = 20-man) and time remaining on the line itself:
- * - >= 2h: full opacity & thickness in size color
- * - < 2h: opacity and thickness taper as expiry nears, shifting to warning amber-orange
- * - <= 0 (ghost window up to 5 min): faint dotted ghost
+ * Encode portal type (blue / gold) and time remaining on the line itself:
+ * - >= 4h: solid line in the portal color
+ * - 2h–4h: dashed line, still in the portal color (soft warning)
+ * - < 2h: red dotted line (the map also shows its timer next to it)
+ * - <= 0 (ghost window up to 5 min): faint gray dotted ghost
  */
 export function getEdgeVisual(
   conn: Connection,
@@ -46,22 +49,30 @@ export function getEdgeVisual(
   }
 
   if (minutesLeft < WARN_MINUTES) {
-    // t = 0 at expiry, 1 at 2h
-    const t = Math.max(0, Math.min(1, minutesLeft / WARN_MINUTES));
-    const widthPx = 1.7 + t * (baseWidth - 1.7);
-    const rawOpacity = 0.42 + t * 0.46;
     return {
       stroke: COLOR_WARN,
-      opacity: opts.highlighted ? 1 : opts.dimmed ? rawOpacity * 0.35 : rawOpacity,
-      widthPx: opts.highlighted ? widthPx + 1.5 : widthPx,
-      dash: minutesLeft < 30 ? '6 4' : undefined,
+      opacity: opts.highlighted ? 1 : opts.dimmed ? 0.4 : 0.95,
+      widthPx: opts.highlighted ? baseWidth + 1.3 : baseWidth,
+      dash: '0.1 5.5',
       expired: false,
       warning: true,
       minutesLeft,
     };
   }
 
-  // Healthy (>= 2h)
+  if (minutesLeft < SOFT_WARN_MINUTES) {
+    return {
+      stroke: baseColor,
+      opacity: opts.highlighted ? 1 : opts.dimmed ? 0.26 : 0.85,
+      widthPx: opts.highlighted ? baseWidth + 1.5 : baseWidth,
+      dash: '9 6',
+      expired: false,
+      warning: false,
+      minutesLeft,
+    };
+  }
+
+  // Healthy (>= 4h)
   return {
     stroke: baseColor,
     opacity: opts.highlighted ? 1 : opts.dimmed ? 0.26 : 0.9,

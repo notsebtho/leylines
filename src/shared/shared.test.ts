@@ -74,6 +74,11 @@ describe('parseLine', () => {
     expect(p.to?.name).toBe(road.name);
   });
   it('takes an explicit size', () => expect(parseLine(`${words} 4:12 20`).size).toBe(20));
+  it('takes gold and blue by name', () => {
+    expect(parseLine(`${words} 4:12 g`)).toMatchObject({ size: 20, error: undefined });
+    expect(parseLine(`${words} 4:12 gold`).size).toBe(20);
+    expect(parseLine(`${words} 4:12 blue`).size).toBe(7);
+  });
   it('takes an explicit from', () => {
     const p = parseLine(`thetford > ${words} 1:05 20`);
     expect(p.from?.name).toMatch(/^Thetford/);
