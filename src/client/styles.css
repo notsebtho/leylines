@@ -175,8 +175,13 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .split-bridge-glow { fill: none; stroke: var(--route); stroke-width: 7; stroke-opacity: 0.14; stroke-linecap: round; }
 .split-bridge-line { fill: none; stroke: var(--route); stroke-width: 2.2; stroke-opacity: 0.92; stroke-dasharray: 7 5; stroke-linecap: round; }
 .split-bridge-pip { fill: var(--route); stroke: #111318; stroke-width: 1.4; }
+.map-bottom {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3; pointer-events: none;
+  display: flex; flex-wrap: wrap-reverse; align-items: flex-end; justify-content: space-between; gap: 8px;
+}
+.map-bottom > * { pointer-events: auto; }
 .route-pill {
-  position: absolute; left: 12px; bottom: 12px; z-index: 4; display: inline-flex; align-items: center; gap: 8px;
+  display: inline-flex; align-items: center; gap: 8px; flex: none;
   padding: 6px 10px; background: #16181ef0; border: 1px solid #ffffff55; border-radius: 6px; font-size: 12.5px;
 }
 .route-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--route); }
@@ -202,6 +207,7 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 }
 .node-label.hub, .node-label.exit { fill: #f3f6fb; font-weight: 600; }
 .node-label.sel { fill: #ffffff; font-weight: 700; }
+.label-leader { stroke: #c9ced8; stroke-opacity: 0.45; stroke-width: 1; stroke-linecap: round; }
 .node-label .node-code { fill: #98a3b3; font-weight: 400; pointer-events: all; cursor: default; }
 
 .empty-overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; padding: 24px; text-align: center; }
@@ -303,8 +309,8 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 
 /* Small legend */
 .legend {
-  position: absolute; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 10px;
-  background: #181b21e8; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--muted); z-index: 3;
+  margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 6px 10px;
+  background: #181b21e8; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--muted);
 }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend svg { flex: none; display: block; }

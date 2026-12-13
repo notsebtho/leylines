@@ -54,6 +54,20 @@ export interface PlacedLabel {
   fontSizePx: number;
   codeFontSizePx: number;
   box: ScreenBox;
+  /** Thin line from the node's edge to the label, set when the label had to sit noticeably far from its node. */
+  leader?: { x1: number; y1: number; x2: number; y2: number };
+}
+
+/** Beyond this many px past the node's edge, a label gets a leader line so it's clear which node it names. */
+export const LEADER_GAP_PX = 10;
+
+export function leaderFor(c: LabelCandidate, box: ScreenBox): PlacedLabel['leader'] {
+  const nx = Math.max(box.x, Math.min(c.sx, box.x + box.w));
+  const ny = Math.max(box.y, Math.min(c.sy, box.y + box.h));
+  const d = Math.hypot(nx - c.sx, ny - c.sy);
+  if (d - c.nodeRadiusPx <= LEADER_GAP_PX) return undefined;
+  const k = (c.nodeRadiusPx + 2) / d;
+  return { x1: c.sx + (nx - c.sx) * k, y1: c.sy + (ny - c.sy) * k, x2: nx, y2: ny };
 }
 
 let measureCtx: CanvasRenderingContext2D | null | undefined;
@@ -407,7 +421,10 @@ export function placeLabels(
       }
     }
 
-    if (winner) placed.push(winner);
+    if (winner) {
+      winner.leader = leaderFor(c, winner.box);
+      placed.push(winner);
+    }
   }
 
   return placed;

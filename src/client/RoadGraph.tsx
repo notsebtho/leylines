@@ -902,6 +902,9 @@ export function RoadGraph({
 
       {/* Screen-space collision-free radial label layer (exact 1:1 px match with collision checks) */}
       <svg className="label-overlay" width={px.w} height={px.h} aria-hidden="true">
+        {placedLabels.map((lbl) => lbl.leader && (
+          <line key={`leader-${lbl.id}`} className="label-leader" x1={lbl.leader.x1} y1={lbl.leader.y1} x2={lbl.leader.x2} y2={lbl.leader.y2} />
+        ))}
         {placedLabels.map((lbl) => (
           <text
             key={lbl.id}
@@ -1103,7 +1106,8 @@ export function RoadGraph({
         </div>
       )}
 
-      {/* Active route pill */}
+      {/* Bottom row: route pill on the left, legend on the right; they stack when there isn't room for both */}
+      <div className="map-bottom">
       {route && route.length > 1 && (
         <div className="route-pill">
           <span className="route-pill-dot" />
@@ -1128,6 +1132,7 @@ export function RoadGraph({
           <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><BlackMarketRoadGlyph r={8.5} /></svg>Caerleon
         </span>
         <span><i className="dot exit-dot" />{t('legendExit')}</span>
+      </div>
       </div>
     </div>
   );
