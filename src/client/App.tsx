@@ -368,7 +368,6 @@ export function App() {
         {activeTab === 'route' && (
           <RoutePanel
             conns={live}
-            start={from ?? effectiveHomeZone}
             home={effectiveHomeZone}
             target={routeTo}
             portalBind={portalBind}

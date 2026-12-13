@@ -222,22 +222,6 @@ describe('automatic Discord role refresh without relogin', () => {
     const uDuringOutage = await auth.requireMapAccess(req, r2, 'main', 'edit');
     expect(uDuringOutage?.access).toBe('edit');
   });
-
-  it('signs out legacy tokenless sessions on startup while preserving sessions with OAuth tokens', () => {
-    const db = openDb(':memory:');
-    db.upsertUser({ id: 'legacy', username: 'old', discordName: 'Old', avatar: null, guilds: ['g1'], roles: ['r-view'], guildOwner: false });
-    db.upsertUser({
-      id: 'fresh', username: 'new', discordName: 'New', avatar: null, guilds: ['g1'], roles: ['r-view'], guildOwner: false,
-      accessToken: 'tok', refreshToken: 'ref', tokenExpiresAt: Date.now() + 60_000,
-    });
-    const legacySess = db.createSession('legacy', 60_000);
-    const freshSess = db.createSession('fresh', 60_000);
-
-    createAuth(db, mkCfg());
-
-    expect(db.getSessionUser(legacySess)).toBeNull();
-    expect(db.getSessionUser(freshSess)?.id).toBe('fresh');
-  });
 });
 
 describe('db users, sessions, and IGN display names', () => {

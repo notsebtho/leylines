@@ -9,8 +9,7 @@ import { api } from './api';
 
 interface Props {
   conns: Connection[];
-  start: Zone | null;
-  /** User's home zone (used as default From when clicking "Route here"). */
+  /** User's home zone (default origin unless the user changes From). */
   home: Zone | null;
   /** Set from elsewhere (a zone's "Route here"); `n` changes on each request. */
   target: { zone: Zone; n: number } | null;
@@ -21,19 +20,19 @@ interface Props {
   now: number;
 }
 
-export function RoutePanel({ conns, start, home, target, portalBind, onPortalBind, onRoute, onTakeRoute, now }: Props) {
-  const [from, setFrom] = useState<Zone | null>(target ? (home ?? start) : (start ?? home));
+export function RoutePanel({ conns, home, target, portalBind, onPortalBind, onRoute, onTakeRoute, now }: Props) {
+  const [customFrom, setCustomFrom] = useState<Zone | null | undefined>(undefined);
+  const from = customFrom !== undefined ? customFrom : home;
   const [to, setTo] = useState<Zone | null>(target?.zone ?? null);
   useEffect(() => {
     if (target) {
       setTo(target.zone);
-      if (home) setFrom(home);
+      setCustomFrom(undefined);
     }
-  }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [target]);
   const [avoid, setAvoid] = useState(true);
   const [route, setRoute] = useState<RouteStep[] | null>(null);
   const [taken, setTaken] = useState(false);
-  useEffect(() => { if (!from && start) setFrom(start); }, [start]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const opts = avoid ? { now, portalBind } : { now, portalBind, redPenalty: 1, blackPenalty: 1 };
@@ -46,7 +45,7 @@ export function RoutePanel({ conns, start, home, target, portalBind, onPortalBin
   const portals = route?.filter((s) => s.via || s.staticPortal) ?? [];
   return (
     <div className="entry">
-      <ZonePicker label="From" value={from} onChange={setFrom} />
+      <ZonePicker label="From" value={from} onChange={(z) => setCustomFrom(z)} />
       <ZonePicker label="To" value={to} onChange={setTo} placeholder="Anywhere: cities, zones, Roads" />
       <label className="field">
         <span>Portal lock</span>
