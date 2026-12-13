@@ -26,6 +26,7 @@ import { COLOR_7, COLOR_20, formatExactRemaining, getEdgeVisual, WARN_MINUTES } 
 import { portalName } from '../shared/parse';
 import { BlackMarketRoadGlyph, CITY_MARKERS, CityGlyph, RoyalRoadGlyph } from './RoyalCityIcon';
 import { ZoneName } from './ZoneName';
+import { HomeIcon, HomeRing } from './HomeRing';
 
 interface Props {
   conns: Connection[];
@@ -485,7 +486,8 @@ export function RoadGraph({
 
     const screenNodes: ScreenNode[] = visibleNodeIds.map((id) => {
       const sp = toScreen(layout.pos.get(id)!);
-      return { id, sx: sp.x, sy: sp.y, r: nodeMeta.get(id)?.radiusPx ?? 6 };
+      const r = nodeMeta.get(id)?.radiusPx ?? 6;
+      return { id, sx: sp.x, sy: sp.y, r: realZoneId(id) === home ? r * 2.8 : r };
     });
 
     const mkCandidate = (id: string): LabelCandidate | null => {
@@ -509,7 +511,7 @@ export function RoadGraph({
         suffix: isCollapsed ? `+${exits.length}` : undefined,
         sx: sp.x,
         sy: sp.y,
-        nodeRadiusPx: meta.radiusPx,
+        nodeRadiusPx: realZoneId(id) === home ? meta.radiusPx * 2.8 : meta.radiusPx,
         fontSizePx: id === selected?.id ? 13 : 12,
         incidentAngles: incidentByNode.get(id) ?? [],
         preferredAngle,
@@ -812,6 +814,7 @@ export function RoadGraph({
                 }}
               >
                 <circle className="hit" r={Math.max(12, meta.radiusPx + 6) / ppu} />
+                {isHome && <HomeRing r={rMap * 2.4} width={rMap * 0.38} opacity={meta.dimmed ? 0.55 : 1} />}
                 {meta.role === 'hub' ? (
                   <>
                     {(isSelected || isHighlighted || isOnRoute) && (
@@ -841,15 +844,15 @@ export function RoadGraph({
                       <RoyalRoadGlyph
                         r={rMap * 1.38}
                         opacity={meta.dimmed ? 0.38 : 0.98}
-                        stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#14161a'}
-                        strokeWidth={isHome || isCurrent ? 2.4 : 1.6}
+                        stroke={isCurrent ? '#4f9cf9' : '#14161a'}
+                        strokeWidth={isCurrent ? 2.4 : 1.6}
                       />
                     ) : isRoyalRedHub ? (
                       <BlackMarketRoadGlyph
                         r={rMap * 1.38}
                         opacity={meta.dimmed ? 0.38 : 0.98}
-                        stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#ef5350'}
-                        strokeWidth={isHome || isCurrent ? 2.6 : 2.1}
+                        stroke={isCurrent ? '#4f9cf9' : '#ef5350'}
+                        strokeWidth={isCurrent ? 2.6 : 2.1}
                       />
                     ) : (
                       <rect
@@ -860,8 +863,8 @@ export function RoadGraph({
                         rx={rMap * 0.35}
                         fill={hubFill}
                         fillOpacity={meta.dimmed ? 0.32 : 0.96}
-                        stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#14161a'}
-                        strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
+                        stroke={isCurrent ? '#4f9cf9' : '#14161a'}
+                        strokeWidth={isCurrent ? 2.6 : 1.6}
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
@@ -897,8 +900,8 @@ export function RoadGraph({
                       r={rMap}
                       fill={WORLD_FILL[z.color] ?? '#94a3b8'}
                       fillOpacity={meta.dimmed ? 0.32 : 0.96}
-                      stroke={isHome ? '#e8e1cf' : isCurrent ? '#4f9cf9' : '#14161a'}
-                      strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
+                      stroke={isCurrent ? '#4f9cf9' : '#14161a'}
+                      strokeWidth={isCurrent ? 2.6 : 1.6}
                       vectorEffect="non-scaling-stroke"
                     />
                   </>
@@ -1009,7 +1012,7 @@ export function RoadGraph({
           )}
         </div>
         <button onClick={onCenterMe} disabled={!current && !home} title="Center on current location">◎ Me</button>
-        {home && <button onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}>⌂ Home</button>}
+        {home && <button className="home-btn" onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}><HomeIcon size={15} /> Home</button>}
         <button onClick={fitAll} title="Fit whole road graph">Fit</button>
         <button onClick={tidy} title="Redo the layout from scratch (also clears zones you dragged)">Tidy</button>
       </div>
@@ -1111,6 +1114,7 @@ export function RoadGraph({
         <span><i className="lg s20" />Gold</span>
         <span><i className="lg soft-lg" />&lt;4h</span>
         <span><i className="lg warn-lg" />&lt;2h</span>
+        <span><HomeIcon size={13} />Home</span>
         <span><i className="sq hub-sq" />Hub</span>
         <span title="Royal road: links to the Royal continent">
           <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><RoyalRoadGlyph r={8.5} /></svg>Royal

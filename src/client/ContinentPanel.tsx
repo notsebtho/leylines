@@ -1,3 +1,4 @@
+import { HomeRing } from './HomeRing';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, zones, type Zone } from '../shared/zones';
 import type { Connection } from '../shared/types';
@@ -381,6 +382,13 @@ export function ContinentPanel({
             );
           })}
         </g>
+
+        {/* Home marker, when home is a world zone on the continent */}
+        {worldPos.get(homeId) && (
+          <g transform={`translate(${worldPos.get(homeId)!.x},${worldPos.get(homeId)!.y})`}>
+            <HomeRing r={10.5 / ppu} width={2.4 / ppu} />
+          </g>
+        )}
 
         {/* Royal Cities (6), Outlands Portal Cities (5), and Outlands Rests (3) — always marked on top */}
         <g className="continent-cities">

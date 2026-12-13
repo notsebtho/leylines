@@ -1,3 +1,4 @@
+import { HomeIcon } from './HomeRing';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, BRECILIEN_STATIC_ROAD_SET, getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
 import { formatMinutes, portalName } from '../shared/parse';
@@ -369,7 +370,7 @@ export function ZonePanel({ zone, conns, now, isHome, flatView, onToggleFlatView
   return (
     <div className="entry zone-panel">
       <div>
-        <h2><span><ZoneName zone={zone} /></span>{isHome && <span className="home-tag">Home</span>}</h2>
+        <h2><span><ZoneName zone={zone} /></span>{isHome && <span className="home-tag"><HomeIcon size={13} /> Home</span>}</h2>
         <p className="muted cap">{label}</p>
       </div>
       <button className="primary" onClick={onRouteTo}>Route here</button>
