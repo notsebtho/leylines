@@ -13,6 +13,7 @@ import { ExpiryList } from './ExpiryList';
 import { GHOST_MINUTES } from './edgeStyle';
 import { RoutePanel } from './RoutePanel';
 import { Stats } from './Stats';
+import { AdminPanel } from './AdminPanel';
 import { ZoneBadge } from './ZoneBadge';
 import { ZonePanel } from './ZonePanel';
 import { ZonePicker } from './ZonePicker';
@@ -22,14 +23,15 @@ const store = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-type Tab = 'add' | 'map' | 'route' | 'zone' | 'stats' | 'settings';
-const TAB_LABEL: Record<Tab, string> = { add: 'Add', map: 'Map', route: 'Route', zone: 'Zone', stats: 'Stats', settings: 'Settings' };
+type Tab = 'add' | 'map' | 'route' | 'zone' | 'stats' | 'admin' | 'settings';
+const TAB_LABEL: Record<Tab, string> = { add: 'Add', map: 'Map', route: 'Route', zone: 'Zone', stats: 'Stats', admin: 'Admin', settings: 'Settings' };
 const TAB_ICON: Record<Tab, string> = {
   add: 'M12 5v14M5 12h14',
   map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
   route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15V9a4 4 0 0 1 4-4h4M18 9v6a4 4 0 0 1-4 4h-4',
   zone: 'M12 3l9 9-9 9-9-9z',
   stats: 'M5 20V10M12 20V4M19 20v-7',
+  admin: 'M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z',
   settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
 };
 const PHONE_QUERY = '(max-width: 760px)';
@@ -95,6 +97,7 @@ export function App() {
   const [flatView, setFlatViewState] = useState<boolean>(() => store.get('rm.flatView') === '1');
   const [showAllTimers, setShowAllTimersState] = useState<boolean>(() => store.get('rm.showAllTimers') === '1');
   const [pendingFlags, setPendingFlags] = useState(0);
+  const [adminMemberId, setAdminMemberId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<number | null>(null);
@@ -397,6 +400,7 @@ export function App() {
     'route',
     ...(selected ? (['zone'] as Tab[]) : []),
     'stats',
+    ...(isAdmin ? (['admin'] as Tab[]) : []),
     'settings',
   ];
   const activeTab = tabs.includes(tab) ? tab : tabs[0];
@@ -414,7 +418,7 @@ export function App() {
               <svg className="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ICON[t]} /></svg>
               <span>
                 {TAB_LABEL[t]}
-                {t === 'stats' && isAdmin && pendingFlags > 0 && <span className="tab-badge" title={`${pendingFlags} wrong-entry flag(s) pending review`}>{pendingFlags}</span>}
+                {t === 'admin' && isAdmin && pendingFlags > 0 && <span className="tab-badge" title={`${pendingFlags} wrong-entry flag(s) pending review`}>{pendingFlags}</span>}
               </span>
             </button>
           ))}
@@ -486,7 +490,18 @@ export function App() {
             onPick={(z) => { selectNode(z); center(z.id); }}
           />
         )}
-        {activeTab === 'stats' && <Stats isAdmin={isAdmin} onFlagsChange={setPendingFlags} />}
+        {activeTab === 'stats' && (
+          <Stats
+            isAdmin={isAdmin}
+            onAdjustMember={(uid) => {
+              setAdminMemberId(uid);
+              setTab('admin');
+            }}
+          />
+        )}
+        {activeTab === 'admin' && isAdmin && (
+          <AdminPanel initialMemberId={adminMemberId} onFlagsChange={setPendingFlags} />
+        )}
         {activeTab === 'settings' && (
           <div className="entry">
             {auth.authMode === 'discord' && auth.user ? (
@@ -570,14 +585,6 @@ export function App() {
             onJumpToZone={jumpToZone}
             onClearRoute={() => { setRoute(null); setTakenRoute(null); }}
             onRouteAnchors={onAnchorsA}
-            onCenterMe={() => {
-              const target = from?.id ?? effectiveHome;
-              if (target) {
-                const z = zoneById.get(target);
-                if (z) setSelected(z);
-                center(target);
-              }
-            }}
             onCenterHome={() => {
               const z = zoneById.get(effectiveHome);
               if (z) setSelected(z);

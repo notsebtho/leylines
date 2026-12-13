@@ -44,7 +44,6 @@ interface Props {
   onHoverConn: (id: number | null) => void;
   onSelectZone: (z: Zone) => void;
   onJumpToZone: (z: Zone) => void;
-  onCenterMe: () => void;
   onCenterHome: () => void;
   onClearRoute?: () => void;
   onRouteAnchors?: (anchors: Map<string, Pt>) => void;
@@ -83,7 +82,6 @@ export function RoadGraph({
   onHoverConn,
   onSelectZone,
   onJumpToZone,
-  onCenterMe,
   onCenterHome,
   onClearRoute,
   onRouteAnchors,
@@ -958,7 +956,7 @@ export function RoadGraph({
         </div>
       )}
 
-      {/* Top-left toolbar: Jump search + Center on me / Home / Fit */}
+      {/* Top-left toolbar: Jump search + Home / Fit / Tidy */}
       <div className="map-toolbar">
         <div className="jump-box">
           <input
@@ -999,7 +997,6 @@ export function RoadGraph({
             </ul>
           )}
         </div>
-        <button onClick={onCenterMe} disabled={!current && !home} title="Center on current location">◎ Me</button>
         {home && <button className="home-btn" onClick={onCenterHome} title={`Center on ${zoneById.get(home)?.name ?? 'Home'}`}><HomeIcon size={15} /> Home</button>}
         <button onClick={fitAll} title="Fit whole road graph">Fit</button>
         <button onClick={tidy} title="Redo the layout from scratch (also clears zones you dragged)">Tidy</button>

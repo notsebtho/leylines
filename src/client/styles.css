@@ -22,8 +22,8 @@ h1 { font: 500 24px/1.1 var(--serif); margin: 0 0 12px; display: flex; align-ite
 .mark { display: block; flex: none; border-radius: 22%; }
 h2 { font-size: 17px; margin: 0; } h3 { font-size: 14px; margin: 18px 0 8px; font-weight: 600; display: flex; gap: 6px; align-items: center; }
 
-.tabs { display: flex; gap: 2px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
-.tabs button { background: none; border: 0; padding: 8px 8px; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; cursor: pointer; }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.tabs button { background: none; border: 0; padding: 8px 6px; font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
 .tab-icon { display: none; }
 .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 .tab-badge { display: inline-flex; align-items: center; justify-content: center; margin-left: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--warn); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; vertical-align: middle; }
@@ -92,7 +92,10 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 6px 4px; text-align: right; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child { text-align: left; }
 th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
-.flag-review { margin-bottom: 18px; padding: 10px 12px; background: var(--bg); border: 1px solid #c4685a66; border-radius: 8px; }
+.flag-review { margin-bottom: 16px; padding: 10px 12px; background: var(--bg); border: 1px solid #c4685a66; border-radius: 8px; }
+.flag-review.empty { border-color: var(--line); }
+.flag-review.empty h3 { color: var(--text); }
+.flag-review.empty p { margin-bottom: 0; }
 .flag-review h3 { margin: 0 0 4px; color: var(--warn); }
 .flag-review p { margin: 0 0 10px; }
 .flag-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -127,8 +130,9 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .silver-cell { white-space: nowrap; }
 .silver-amt { color: #e2c066; font-weight: 600; }
 .pay-btn { margin-left: 4px; padding: 1px 5px; min-height: 22px; font-size: 11px; }
+.admin-panel { display: flex; flex-direction: column; gap: 2px; }
 .admin-silver {
-  margin-top: 20px; padding: 12px; background: var(--bg);
+  margin-top: 0; padding: 12px; background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 12px;
 }
 .admin-silver h3 { margin: 0; }
