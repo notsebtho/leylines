@@ -1,4 +1,4 @@
-import { zoneById, zones, type Zone } from './zones';
+import { BRECILIEN_ID, BRECILIEN_STATIC_ROAD_SET, zoneById, zones, type Zone } from './zones';
 import type { Connection } from './types';
 
 export interface PortalBindCity {
@@ -40,6 +40,8 @@ export interface RouteStep {
   zone: Zone;
   /** Connection used to get here, if it was a mapped portal. */
   via?: Connection;
+  /** True when entering Brecilien via a permanent one-way static portal from a Deep Road. */
+  staticPortal?: boolean;
   /** Minutes from the start when you reach this zone. */
   eta: number;
 }
@@ -68,7 +70,7 @@ export function findRoute(from: string, to: string, conns: Connection[], opts: R
 
   const cost = new Map<string, number>([[from, 0]]);
   const eta = new Map<string, number>([[from, 0]]);
-  const prev = new Map<string, { id: string; via?: Connection }>();
+  const prev = new Map<string, { id: string; via?: Connection; staticPortal?: boolean }>();
   const done = new Set<string>();
   // small graph (~800 nodes): a linear scan for the minimum is fine
   const open = new Set([from]);
@@ -80,12 +82,16 @@ export function findRoute(from: string, to: string, conns: Connection[], opts: R
     if (cur === to) break;
     done.add(cur);
     const t = eta.get(cur)!;
-    const next: { id: string; via?: Connection }[] = [];
+    const next: { id: string; via?: Connection; staticPortal?: boolean }[] = [];
     for (const id of worldEdges.get(cur) ?? []) {
       const warpPortal = CITY_WARP_PORTAL.get(`${cur}|${id}`);
       // If portal-bound, block every Royal <-> Outlands Portal city warp except the player's bound portal city
       if (warpPortal && boundPortal && warpPortal !== boundPortal) continue;
       next.push({ id });
+    }
+    // Permanent one-way static portals from the 10 TUNNEL_DEEP Roads into Brecilien (never out of Brecilien)
+    if (BRECILIEN_STATIC_ROAD_SET.has(cur) && zoneById.has(BRECILIEN_ID)) {
+      next.push({ id: BRECILIEN_ID, staticPortal: true });
     }
     for (const c of portalEdges.get(cur) ?? []) {
       // must still be open when we step through it
@@ -97,7 +103,7 @@ export function findRoute(from: string, to: string, conns: Connection[], opts: R
       if (nc < (cost.get(n.id) ?? Infinity)) {
         cost.set(n.id, nc);
         eta.set(n.id, t + minutesPerZone);
-        prev.set(n.id, { id: cur, via: n.via });
+        prev.set(n.id, { id: cur, via: n.via, staticPortal: n.staticPortal });
         open.add(n.id);
       }
     }
@@ -107,7 +113,7 @@ export function findRoute(from: string, to: string, conns: Connection[], opts: R
   let id: string | undefined = to;
   while (id) {
     const p = prev.get(id);
-    steps.unshift({ zone: zoneById.get(id)!, via: p?.via, eta: eta.get(id)! });
+    steps.unshift({ zone: zoneById.get(id)!, via: p?.via, staticPortal: p?.staticPortal, eta: eta.get(id)! });
     id = p?.id;
   }
   return steps;

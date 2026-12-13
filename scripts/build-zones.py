@@ -35,8 +35,8 @@ for z in zones.values():
     z['nb'] = [n for n in z['nb'] if n in zones and zones[n]['kind']=='world'] if z['kind']=='world' else []
     for k in ('city','hideout'):
         if z[k] is None: del z[k]
-# Drop unplaced world zones (banks, halls, dens); collapse unplaced passages into direct links.
-placed = {i for i,z in zones.items() if z['kind']=='road' or z['pos']}
+# Drop unplaced world zones (banks, halls, dens); keep Brecilien (5003, Mists city with no continent pos).
+placed = {i for i,z in zones.items() if z['kind']=='road' or z['pos'] or i == '5003'}
 extra = {}
 for i,z in zones.items():
     if z['kind']=='world' and not z['pos'] and z['type'].startswith('PASSAGE_'):

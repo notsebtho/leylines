@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
+import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, BRECILIEN_STATIC_ROAD_SET, getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
 import { formatMinutes } from '../shared/parse';
 import type { Connection } from '../shared/types';
 import { ZoneBadge } from './ZoneBadge';
@@ -41,7 +41,7 @@ const LABEL: Record<SlotKind, string> = {
   dungeon_group: 'Group dungeon',
   dungeon_raid: 'Raid dungeon',
   resource: 'Resource node',
-  mists: 'Mists portal',
+  mists: 'Brecilien portal',
 };
 
 const KEY_ORDER: SlotKind[] = [
@@ -350,9 +350,20 @@ export function ZonePanel({ zone, conns, now, isHome, onRouteTo, onSetHome, onPi
   }, [zone]);
   const links = conns.filter((c) => c.from === zone.id || c.to === zone.id);
   const codeInfo = getZoneCodeInfo(zone);
+  const isBrecilien = zone.id === BRECILIEN_ID;
+  const hasStaticBrecilien = BRECILIEN_STATIC_ROAD_SET.has(zone.id);
+  const brecilienZone = zoneById.get(BRECILIEN_ID);
+  const mappedBrecilienEntrances = isBrecilien
+    ? BRECILIEN_STATIC_ROADS
+        .filter((id) => conns.some((c) => c.from === id || c.to === id))
+        .map((id) => zoneById.get(id)!)
+        .filter(Boolean)
+    : [];
   const label = zone.kind === 'road'
     ? `Roads${codeInfo ? ` · ${codeInfo.label}` : ''}${zone.tier ? ` · T${zone.tier}` : ''}`
-    : `${zone.city ? 'City, ' : ''}${zone.color} zone`;
+    : isBrecilien
+      ? 'Mists city · reachable via Deep Roads or Mists'
+      : `${zone.city ? 'City, ' : ''}${zone.color} zone`;
 
   return (
     <div className="entry zone-panel">
@@ -380,8 +391,20 @@ export function ZonePanel({ zone, conns, now, isHome, onRouteTo, onSetHome, onPi
 
       <section>
         <h3>Open portals</h3>
-        {links.length === 0 ? <p className="muted">None mapped.</p> : (
+        {links.length === 0 && !hasStaticBrecilien && mappedBrecilienEntrances.length === 0 ? <p className="muted">None mapped.</p> : (
           <ul className="steps">
+            {hasStaticBrecilien && brecilienZone && (
+              <li key="static-brecilien">
+                <button className="link" onClick={() => onPick(brecilienZone)}><ZoneBadge zone={brecilienZone} compact /></button>
+                <small className="brec-time"> static portal (one-way)</small>
+              </li>
+            )}
+            {mappedBrecilienEntrances.map((roadZ) => (
+              <li key={`in-${roadZ.id}`}>
+                <button className="link" onClick={() => onPick(roadZ)}><ZoneBadge zone={roadZ} compact /></button>
+                <small className="brec-time"> static entrance (on map)</small>
+              </li>
+            ))}
             {links.map((c) => {
               const other = zoneById.get(c.from === zone.id ? c.to : c.from)!;
               return (
@@ -394,6 +417,23 @@ export function ZonePanel({ zone, conns, now, isHome, onRouteTo, onSetHome, onPi
           </ul>
         )}
       </section>
+      {isBrecilien && (
+        <section>
+          <h3>Static Deep Road entrances ({BRECILIEN_STATIC_ROADS.length})</h3>
+          <p className="muted small">Permanent one-way portals into Brecilien:</p>
+          <ul className="steps">
+            {BRECILIEN_STATIC_ROADS.map((id) => {
+              const rz = zoneById.get(id);
+              if (!rz) return null;
+              return (
+                <li key={id}>
+                  <button className="link" onClick={() => onPick(rz)}><ZoneBadge zone={rz} compact /></button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {!isHome && <button className="ghost wide" onClick={onSetHome}>Set as my home</button>}
     </div>
   );

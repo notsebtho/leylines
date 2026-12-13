@@ -1,4 +1,4 @@
-export type CityKind = 'royal' | 'portal' | 'rest';
+export type CityKind = 'royal' | 'portal' | 'rest' | 'brecilien';
 
 export interface CityStyle {
   id: string;
@@ -10,7 +10,7 @@ export interface CityStyle {
 
 /**
  * The six Royal Cities (faction colours), five Outlands Portal Cities (matching faction colours),
- * and three Outlands Rests (Arthur's, Morgana's, Merlyn's Rest).
+ * three Outlands Rests (Arthur's, Morgana's, Merlyn's Rest), and Brecilien (Mists city).
  */
 export const ROYAL_CITIES = new Map<string, CityStyle>([
   ['0000', { id: '0000', name: 'Thetford', kind: 'royal', fill: '#a855f7', stroke: '#1b1029' }],
@@ -35,23 +35,103 @@ export const REST_CITIES = new Map<string, CityStyle>([
   ['1012', { id: '1012', name: "Merlyn's Rest", kind: 'rest', fill: '#e5c97b', stroke: '#1c1912' }],
 ]);
 
+export const BRECILIEN_CITY: CityStyle = {
+  id: '5003',
+  name: 'Brecilien',
+  kind: 'brecilien',
+  fill: '#6fd0d8',
+  stroke: '#0d2229',
+};
+
 export const CITY_MARKERS = new Map<string, CityStyle>([
   ...ROYAL_CITIES,
   ...PORTAL_CITIES,
   ...REST_CITIES,
+  [BRECILIEN_CITY.id, BRECILIEN_CITY],
 ]);
 
 export const CITY_KIND_LABEL: Record<CityKind, string> = {
   royal: 'Royal City',
   portal: 'Portal City',
   rest: 'Outlands Rest',
+  brecilien: 'Mists City',
 };
+
+export function crownPath(r: number): string {
+  return (
+    `M${(-0.88 * r).toFixed(2)} ${(0.72 * r).toFixed(2)}` +
+    `L${(-0.96 * r).toFixed(2)} ${(-0.42 * r).toFixed(2)}` +
+    `L${(-0.42 * r).toFixed(2)} ${(-0.04 * r).toFixed(2)}` +
+    `L0 ${(-0.86 * r).toFixed(2)}` +
+    `L${(0.42 * r).toFixed(2)} ${(-0.04 * r).toFixed(2)}` +
+    `L${(0.96 * r).toFixed(2)} ${(-0.42 * r).toFixed(2)}` +
+    `L${(0.88 * r).toFixed(2)} ${(0.72 * r).toFixed(2)}Z`
+  );
+}
+
+/**
+ * [R] (TUNNEL_ROYAL) hub icon: 3-turret Royal Crown in Royal Blue, matching the Royal Cities silhouette.
+ */
+export function RoyalRoadGlyph({
+  r,
+  opacity = 1,
+  stroke = '#14161a',
+  strokeWidth = 1.6,
+}: {
+  r: number;
+  opacity?: number;
+  stroke?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <path
+      d={crownPath(r)}
+      fill="#38bdf8"
+      fillOpacity={opacity}
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+      vectorEffect="non-scaling-stroke"
+    />
+  );
+}
+
+/**
+ * [RR] (TUNNEL_ROYAL_RED) hub icon: Caerleon Black-Market Crown —
+ * black crown (Caerleon faction) with bold crimson-red outline (Red zone) and gold coin center (Black Market).
+ */
+export function BlackMarketRoadGlyph({
+  r,
+  opacity = 1,
+  stroke = '#ef5350',
+  strokeWidth = 2.1,
+}: {
+  r: number;
+  opacity?: number;
+  stroke?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <g opacity={opacity}>
+      <path
+        d={crownPath(r)}
+        fill="#151821"
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+      <circle cx={0} cy={r * 0.24} r={r * 0.28} fill="#f5c542" />
+    </g>
+  );
+}
 
 /**
  * Distinguishing SVG city emblem centered at (0, 0) with half-size `r`:
  * - Royal City: 3-turret crown in faction colour
  * - Portal City: bold glowing ring (portal aperture) in matching faction colour
  * - Outlands Rest: fortress shield/diamond with inner keep dot in warm gold
+ * - Brecilien: Mists teal-cyan crown with glowing wisp core
  */
 export function CityGlyph({
   city,
@@ -63,18 +143,10 @@ export function CityGlyph({
   opacity?: number;
 }) {
   if (city.kind === 'royal') {
-    const d =
-      `M${(-0.88 * r).toFixed(2)} ${(0.72 * r).toFixed(2)}` +
-      `L${(-0.96 * r).toFixed(2)} ${(-0.42 * r).toFixed(2)}` +
-      `L${(-0.42 * r).toFixed(2)} ${(-0.04 * r).toFixed(2)}` +
-      `L0 ${(-0.86 * r).toFixed(2)}` +
-      `L${(0.42 * r).toFixed(2)} ${(-0.04 * r).toFixed(2)}` +
-      `L${(0.96 * r).toFixed(2)} ${(-0.42 * r).toFixed(2)}` +
-      `L${(0.88 * r).toFixed(2)} ${(0.72 * r).toFixed(2)}Z`;
     const isDark = city.id === '3003';
     return (
       <path
-        d={d}
+        d={crownPath(r)}
         fill={city.fill}
         fillOpacity={opacity}
         stroke={city.stroke}
@@ -82,6 +154,22 @@ export function CityGlyph({
         strokeLinejoin="round"
         vectorEffect="non-scaling-stroke"
       />
+    );
+  }
+
+  if (city.kind === 'brecilien') {
+    return (
+      <g opacity={opacity}>
+        <path
+          d={crownPath(r)}
+          fill={city.fill}
+          stroke={city.stroke}
+          strokeWidth={1.6}
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+        <circle cx={0} cy={r * 0.24} r={r * 0.24} fill="#e0fbff" />
+      </g>
     );
   }
 

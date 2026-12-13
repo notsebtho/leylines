@@ -36,7 +36,7 @@ export function RoutePanel({ conns, start, target, portalBind, onPortalBind, onR
     setTaken(false);
   }, [from, to, conns, avoid, portalBind]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const portals = route?.filter((s) => s.via) ?? [];
+  const portals = route?.filter((s) => s.via || s.staticPortal) ?? [];
   return (
     <div className="entry">
       <ZonePicker label="From" value={from} onChange={setFrom} />
@@ -60,13 +60,15 @@ export function RoutePanel({ conns, start, target, portalBind, onPortalBind, onR
               <li key={i}>
                 <ZoneBadge zone={s.zone} compact />
                 {s.via && <small> via portal, {formatMinutes((s.via.expiresAt - now) / 60_000)} left</small>}
+                {s.staticPortal && <small className="brec-time"> via static Brecilien portal</small>}
               </li>
             ))}
           </ol>
           {route.length > 1 && (
             <button className="secondary" disabled={taken}
               onClick={async () => {
-                if (portals.length > 0) await api.routeUsed(portals.map((s) => s.via!.id)).catch(() => {});
+                const mappedPortals = portals.filter((s) => s.via);
+                if (mappedPortals.length > 0) await api.routeUsed(mappedPortals.map((s) => s.via!.id)).catch(() => {});
                 onTakeRoute?.(route);
                 setTaken(true);
               }}>

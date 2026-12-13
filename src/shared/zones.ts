@@ -29,6 +29,20 @@ export const zones: Zone[] = (raw as Zone[]).map((z) => {
 });
 export const zoneById = new Map(zones.map((z) => [z.id, z]));
 
+/** Brecilien (Mists city, unreachable overland; entered via Mists or static one-way portals in the 10 TUNNEL_DEEP Roads). */
+export const BRECILIEN_ID = '5003';
+/** The 10 Tier-8 Deep Roads zones that each contain a permanent one-way static portal into Brecilien. */
+export const BRECILIEN_STATIC_ROADS: readonly string[] = zones
+  .filter((z) => z.kind === 'road' && z.type === 'TUNNEL_DEEP')
+  .map((z) => z.id);
+export const BRECILIEN_STATIC_ROAD_SET = new Set(BRECILIEN_STATIC_ROADS);
+
+/** Synthetic per-hub node ID for rendering a static Brecilien exit spoke on the Road Graph without stretching across branches. */
+export const staticBrecilienNodeId = (hubId: string) => `${BRECILIEN_ID}@${hubId}`;
+export const isStaticBrecilienNode = (id: string) => id.startsWith(`${BRECILIEN_ID}@`);
+/** Strip any synthetic "@hubId" suffix to get the canonical Zone ID. */
+export const realZoneId = (id: string) => (id.includes('@') ? id.slice(0, id.indexOf('@')) : id);
+
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f']/g, '');
 const parts = (s: string) => norm(s).split(/[\s-]+/).filter(Boolean);
 

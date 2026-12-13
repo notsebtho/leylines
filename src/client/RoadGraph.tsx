@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getZoneCodeInfo, searchZones, zoneById, type Zone } from '../shared/zones';
+import {
+  BRECILIEN_ID,
+  BRECILIEN_STATIC_ROAD_SET,
+  getZoneCodeInfo,
+  isStaticBrecilienNode,
+  realZoneId,
+  searchZones,
+  staticBrecilienNodeId,
+  zoneById,
+  type Zone,
+} from '../shared/zones';
 import type { Connection } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import type { Pt } from './layout';
@@ -13,7 +23,7 @@ import {
 } from './roadLayout';
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 import { formatExactRemaining, getEdgeVisual } from './edgeStyle';
-import { CITY_MARKERS, CityGlyph } from './RoyalCityIcon';
+import { BlackMarketRoadGlyph, CITY_MARKERS, CityGlyph, RoyalRoadGlyph } from './RoyalCityIcon';
 import { ZoneName } from './ZoneName';
 
 interface Props {
@@ -78,7 +88,34 @@ export function RoadGraph({
     () => (conns.length === 0 && home && zoneById.get(home)?.kind === 'road' ? [home] : []),
     [conns.length, home],
   );
-  const graph = useMemo(() => buildRoadGraph(conns, extraHubs), [conns, extraHubs]);
+  // Automatically attach a permanent static Brecilien exit spoke to any mapped TUNNEL_DEEP hub (Hiles-Izizaum + 9 others)
+  const displayConns = useMemo(() => {
+    const deepHubs = new Set<string>();
+    for (const c of conns) {
+      if (BRECILIEN_STATIC_ROAD_SET.has(c.from)) deepHubs.add(c.from);
+      if (BRECILIEN_STATIC_ROAD_SET.has(c.to)) deepHubs.add(c.to);
+    }
+    for (const h of extraHubs) {
+      if (BRECILIEN_STATIC_ROAD_SET.has(h)) deepHubs.add(h);
+    }
+    if (deepHubs.size === 0 || !zoneById.has(BRECILIEN_ID)) return conns;
+    const out = [...conns];
+    let idx = 0;
+    for (const hubId of [...deepHubs].sort()) {
+      out.push({
+        id: -10_000 - idx++,
+        from: hubId,
+        to: staticBrecilienNodeId(hubId),
+        size: 7,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        createdBy: 'static',
+        createdAt: 0,
+        updatedAt: 0,
+      });
+    }
+    return out;
+  }, [conns, extraHubs]);
+  const graph = useMemo(() => buildRoadGraph(displayConns, extraHubs), [displayConns, extraHubs]);
 
   // Incremental, frozen layout state — existing nodes never move when connections are added
   const [layout, setLayout] = useState<RoadLayoutState>(() => emptyRoadLayout());
@@ -188,16 +225,23 @@ export function RoadGraph({
   // Re-center when focus changes (Home, Me, Jump search, Continent click, Expiry list click)
   useEffect(() => {
     if (!focus) return;
-    const p = layout.pos.get(focus.id);
+    let targetId = focus.id;
+    let p = layout.pos.get(targetId);
+    if (!p && focus.id === BRECILIEN_ID) {
+      // Find any mapped static Brecilien exit spoke on the road graph
+      for (const [nid, pt] of layout.pos) {
+        if (isStaticBrecilienNode(nid)) { targetId = nid; p = pt; break; }
+      }
+    }
     if (!p) return;
     framedRef.current = true;
     // If focusing a hub or one of its exits, ensure that hub is expanded
-    const parentHub = layout.exitParent.get(focus.id) ?? (graph.roles.get(focus.id) === 'hub' ? focus.id : null);
+    const parentHub = layout.exitParent.get(targetId) ?? (graph.roles.get(targetId) === 'hub' ? targetId : null);
     if (parentHub) setExpandedHubs((prev) => (prev.has(parentHub) ? prev : new Set(prev).add(parentHub)));
     setView((v) => {
       const targetW = Math.min(v.w, px.w / 0.56);
       const targetH = (targetW / Math.max(1, px.w)) * px.h;
-      return { x: p.x - targetW / 2, y: p.y - targetH / 2, w: targetW, h: targetH };
+      return { x: p!.x - targetW / 2, y: p!.y - targetH / 2, w: targetW, h: targetH };
     });
   }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -233,6 +277,9 @@ export function RoadGraph({
       if (route[i].via) {
         s.add(route[i - 1].zone.id);
         s.add(route[i].zone.id);
+      } else if (route[i].staticPortal && route[i].zone.id === BRECILIEN_ID) {
+        s.add(route[i - 1].zone.id);
+        s.add(staticBrecilienNodeId(route[i - 1].zone.id));
       }
     }
     if (route[0].zone.kind === 'road') s.add(route[0].zone.id);
@@ -250,22 +297,26 @@ export function RoadGraph({
       if (expandedHubs.has(hub)) continue;
       // Keep exits expanded if one of them is currently selected, hovered, current, or on the active route
       const hasPinnedInterest = exits.some(
-        (e) => e === selected?.id || e === hoveredNodeId || e === current?.id || routeNodeIds.has(e),
+        (e) => realZoneId(e) === selected?.id || e === hoveredNodeId || realZoneId(e) === hoveredNodeId || realZoneId(e) === current?.id || routeNodeIds.has(e),
       );
       if (!hasPinnedInterest) set.add(hub);
     }
     return set;
   }, [isSmallGraph, zoomLevel, graph.exitsByHub, expandedHubs, selected?.id, hoveredNodeId, current?.id, routeNodeIds]);
 
-  // Actual portal segments traced along Panel A (only consecutive steps linked by a Roads portal)
+  // Actual portal segments traced along Panel A (only consecutive steps linked by a Roads or static Brecilien portal)
   const routeSegments = useMemo(() => {
     if (!route || route.length < 2) return [];
     const segs: { a: Pt; b: Pt; key: string }[] = [];
     for (let i = 1; i < route.length; i++) {
-      if (!route[i].via) continue;
-      const pa = layout.pos.get(route[i - 1].zone.id);
-      const pb = layout.pos.get(route[i].zone.id);
-      if (pa && pb) segs.push({ a: pa, b: pb, key: `${i}-${route[i - 1].zone.id}-${route[i].zone.id}` });
+      if (!route[i].via && !route[i].staticPortal) continue;
+      const fromId = route[i - 1].zone.id;
+      const toId = route[i].staticPortal && route[i].zone.id === BRECILIEN_ID
+        ? staticBrecilienNodeId(fromId)
+        : route[i].zone.id;
+      const pa = layout.pos.get(fromId);
+      const pb = layout.pos.get(toId);
+      if (pa && pb) segs.push({ a: pa, b: pb, key: `${i}-${fromId}-${toId}` });
     }
     return segs;
   }, [route, layout.pos]);
@@ -291,8 +342,8 @@ export function RoadGraph({
     onRouteAnchors(map);
   }, [route, layout.pos, layout.exitParent, collapsedHubs, view, px, onRouteAnchors]); // eslint-disable-line react-hooks/exhaustive-deps
   const hoveredConn = useMemo(
-    () => (hoveredConnId != null ? conns.find((c) => c.id === hoveredConnId) ?? null : null),
-    [hoveredConnId, conns],
+    () => (hoveredConnId != null ? displayConns.find((c) => c.id === hoveredConnId) ?? null : null),
+    [hoveredConnId, displayConns],
   );
   const highlightedNodes = useMemo(() => {
     const s = new Set<string>();
@@ -312,7 +363,7 @@ export function RoadGraph({
   // Visible connections & nodes (respecting collapsed hub exits)
   const visibleConns = useMemo(
     () =>
-      conns.filter((c) => {
+      displayConns.filter((c) => {
         if (!layout.pos.has(c.from) || !layout.pos.has(c.to)) return false;
         const pa = layout.exitParent.get(c.from);
         const pb = layout.exitParent.get(c.to);
@@ -320,7 +371,7 @@ export function RoadGraph({
         if (pb && collapsedHubs.has(pb)) return false;
         return true;
       }),
-    [conns, layout.pos, layout.exitParent, collapsedHubs],
+    [displayConns, layout.pos, layout.exitParent, collapsedHubs],
   );
 
   const visibleNodeIds = useMemo(() => {
@@ -338,18 +389,21 @@ export function RoadGraph({
   const nodeMeta = useMemo(() => {
     const map = new Map<string, { role: 'hub' | 'exit' | 'bridge'; hop: number; local: boolean; radiusPx: number; dimmed: boolean }>();
     for (const id of visibleNodeIds) {
+      const rid = realZoneId(id);
       const role = graph.roles.get(id) ?? 'hub';
       const hop = hops.get(id) ?? 99;
       const isHighlight =
-        id === selected?.id ||
-        id === current?.id ||
-        id === home ||
+        rid === selected?.id ||
+        rid === current?.id ||
+        rid === home ||
         highlightedNodes.has(id) ||
-        routeNodeIds.has(id);
+        highlightedNodes.has(rid) ||
+        routeNodeIds.has(id) ||
+        routeNodeIds.has(rid);
       const maxHops = role === 'hub' ? LOCAL_HUB_HOPS : LOCAL_EXIT_HOPS;
       const local = isSmallGraph || hop <= maxHops || isHighlight;
       // Exits share the exact same footprint/size as hubs (circle vs square distinguishes them)
-      const radiusPx = id === selected?.id ? 10 : local ? 8 : 5;
+      const radiusPx = rid === selected?.id ? 10 : local ? 8 : 5;
       map.set(id, { role, hop, local, radiusPx, dimmed: !local });
     }
     return map;
@@ -377,7 +431,7 @@ export function RoadGraph({
     });
 
     const mkCandidate = (id: string): LabelCandidate | null => {
-      const z = zoneById.get(id);
+      const z = zoneById.get(realZoneId(id));
       const p = layout.pos.get(id);
       const meta = nodeMeta.get(id);
       if (!z || !p || !meta) return null;
@@ -457,19 +511,23 @@ export function RoadGraph({
   // Tooltip data for hovered node or edge
   const tooltip = useMemo(() => {
     if (hoveredNodeId) {
-      const z = zoneById.get(hoveredNodeId);
+      const rid = realZoneId(hoveredNodeId);
+      const z = zoneById.get(rid);
       if (!z) return null;
       const nodeConns = conns
-        .filter((c) => c.from === hoveredNodeId || c.to === hoveredNodeId)
+        .filter((c) => c.from === rid || c.to === rid)
         .sort((a, b) => a.expiresAt - b.expiresAt);
-      return { kind: 'node' as const, zone: z, conns: nodeConns };
+      const hasStaticBrecilien = BRECILIEN_STATIC_ROAD_SET.has(rid);
+      return { kind: 'node' as const, zone: z, conns: nodeConns, hasStaticBrecilien };
     }
     if (hoveredConn) {
+      const isStatic = hoveredConn.id < 0;
       return {
         kind: 'edge' as const,
         conn: hoveredConn,
-        from: zoneById.get(hoveredConn.from),
-        to: zoneById.get(hoveredConn.to),
+        isStatic,
+        from: zoneById.get(realZoneId(hoveredConn.from)),
+        to: zoneById.get(realZoneId(hoveredConn.to)),
       };
     }
     return null;
@@ -482,7 +540,7 @@ export function RoadGraph({
   };
 
   const handleNodeClick = (id: string) => {
-    const z = zoneById.get(id);
+    const z = zoneById.get(realZoneId(id));
     if (!z) return;
     if (collapsedHubs.has(id)) {
       setExpandedHubs((prev) => new Set(prev).add(id));
@@ -565,24 +623,32 @@ export function RoadGraph({
           </g>
         )}
 
-        {/* Edges (NO timer text on edges; size = blue/yellow, time = opacity/thickness/amber warning) */}
+        {/* Edges (NO timer text on edges; size = blue/yellow, time = opacity/thickness/amber warning, teal dashed = static Brecilien) */}
         <g className="road-edges">
           {visibleConns.map((c) => {
             const a = layout.pos.get(c.from)!;
             const b = layout.pos.get(c.to)!;
+            const isStaticBrec = c.id < 0;
             const isHubEdge = graph.roles.get(c.from) === 'hub' && graph.roles.get(c.to) === 'hub';
             const metaA = nodeMeta.get(c.from);
             const metaB = nodeMeta.get(c.to);
             const isHighlighted =
               c.id === hoveredConnId ||
               routeConnIds.has(c.id) ||
-              (hoveredNodeId !== null && (c.from === hoveredNodeId || c.to === hoveredNodeId));
+              (hoveredNodeId !== null && (c.from === hoveredNodeId || c.to === hoveredNodeId || realZoneId(c.to) === hoveredNodeId));
             const dimmed = !isHighlighted && Boolean(metaA?.dimmed && metaB?.dimmed);
-            const vis = getEdgeVisual(c, now, { isHubEdge, dimmed, highlighted: isHighlighted });
+            const vis = isStaticBrec
+              ? {
+                  stroke: '#6fd0d8',
+                  opacity: isHighlighted ? 1 : dimmed ? 0.28 : 0.88,
+                  widthPx: isHighlighted ? 4.2 : 2.8,
+                  dash: '7 5',
+                }
+              : getEdgeVisual(c, now, { isHubEdge, dimmed, highlighted: isHighlighted });
             return (
               <g
                 key={c.id}
-                className="road-edge"
+                className={`road-edge ${isStaticBrec ? 'static-brecilien' : ''}`}
                 onPointerEnter={() => { onHoverNode(null); onHoverConn(c.id); }}
                 onPointerLeave={() => onHoverConn(null)}
               >
@@ -612,46 +678,37 @@ export function RoadGraph({
           })}
         </g>
 
-        {/* Nodes: Hubs (full rounded squares) and Dead-End Exits (small leaf dots) */}
+        {/* Nodes: Hubs (squares; Royal Crown for [R], Caerleon Black-Market Crown for [RR]) & Full-Size Exits (circles / city glyphs) */}
         <g className="road-nodes">
           {visibleNodeIds.map((id) => {
             const p = layout.pos.get(id)!;
-            const z = zoneById.get(id);
+            const rid = realZoneId(id);
+            const z = zoneById.get(rid);
             const meta = nodeMeta.get(id);
             if (!z || !meta) return null;
             const rMap = meta.radiusPx / ppu;
-            const isSelected = id === selected?.id;
-            const isCurrent = id === current?.id;
-            const isHome = id === home;
-            const isHighlighted = highlightedNodes.has(id);
+            const isSelected = rid === selected?.id;
+            const isCurrent = rid === current?.id;
+            const isHome = rid === home;
+            const isHighlighted = highlightedNodes.has(id) || highlightedNodes.has(rid);
             const isCollapsed = collapsedHubs.has(id);
             const isPinned = layout.pinned.has(id);
-            const isOnRoute = routeNodeIds.has(id);
-            const city = CITY_MARKERS.get(id);
-
+            const isOnRoute = routeNodeIds.has(id) || routeNodeIds.has(rid);
+            const city = CITY_MARKERS.get(rid);
             const isRoyalHub = z.type === 'TUNNEL_ROYAL';
             const isRoyalRedHub = z.type === 'TUNNEL_ROYAL_RED';
-            const isDiamondHub = isRoyalHub || isRoyalRedHub;
-            const hubFill = isRoyalRedHub
-              ? '#ef5350'
-              : isRoyalHub
-                ? '#38bdf8'
-                : z.hideout
-                  ? '#e2c066'
-                  : isCollapsed
-                    ? '#c4d0e0'
-                    : '#d8e0ec';
-            const hubHalf = isDiamondHub ? rMap * 0.94 : rMap;
+            const hubFill = z.hideout ? '#e2c066' : isCollapsed ? '#c4d0e0' : '#d8e0ec';
 
             return (
               <g
                 key={id}
                 data-node-id={id}
+                data-zone-id={rid}
                 data-role={meta.role}
-                data-road-type={isRoyalRedHub ? 'RR' : isRoyalHub ? 'R' : undefined}
+                data-road-type={isRoyalRedHub ? 'RR' : isRoyalHub ? 'R' : isStaticBrecilienNode(id) ? 'BRECILIEN' : undefined}
                 className={`rnode ${meta.role} ${meta.dimmed ? 'dim' : ''} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''}`}
                 transform={`translate(${p.x},${p.y})`}
-                onPointerEnter={() => { onHoverConn(null); onHoverNode(id); }}
+                onPointerEnter={() => { onHoverConn(null); onHoverNode(isStaticBrecilienNode(id) ? id : rid); }}
                 onPointerLeave={() => onHoverNode(null)}
                 onPointerDown={(e) => {
                   e.stopPropagation();
@@ -663,33 +720,57 @@ export function RoadGraph({
                 {meta.role === 'hub' ? (
                   <>
                     {(isSelected || isHighlighted || isOnRoute) && (
+                      isRoyalHub || isRoyalRedHub ? (
+                        <circle
+                          r={rMap * 1.75}
+                          fill="none"
+                          stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
+                          strokeWidth={2}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      ) : (
+                        <rect
+                          x={-(rMap * 1.48)}
+                          y={-(rMap * 1.48)}
+                          width={rMap * 2.96}
+                          height={rMap * 2.96}
+                          rx={rMap * 0.45}
+                          fill="none"
+                          stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
+                          strokeWidth={2}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      )
+                    )}
+                    {isRoyalHub ? (
+                      <RoyalRoadGlyph
+                        r={rMap * 1.38}
+                        opacity={meta.dimmed ? 0.38 : 0.98}
+                        stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
+                        strokeWidth={isHome || isCurrent ? 2.4 : 1.6}
+                      />
+                    ) : isRoyalRedHub ? (
+                      <BlackMarketRoadGlyph
+                        r={rMap * 1.38}
+                        opacity={meta.dimmed ? 0.38 : 0.98}
+                        stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#ef5350'}
+                        strokeWidth={isHome || isCurrent ? 2.6 : 2.1}
+                      />
+                    ) : (
                       <rect
-                        x={-(hubHalf * 1.48)}
-                        y={-(hubHalf * 1.48)}
-                        width={hubHalf * 2.96}
-                        height={hubHalf * 2.96}
-                        rx={hubHalf * 0.45}
-                        transform={isDiamondHub ? 'rotate(45)' : undefined}
-                        fill="none"
-                        stroke={isSelected ? '#f8fafc' : isOnRoute ? '#f5d478' : '#93c5fd'}
-                        strokeWidth={2}
+                        x={-rMap}
+                        y={-rMap}
+                        width={rMap * 2}
+                        height={rMap * 2}
+                        rx={rMap * 0.35}
+                        fill={hubFill}
+                        fillOpacity={meta.dimmed ? 0.32 : 0.96}
+                        stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
+                        strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
-                    <rect
-                      x={-hubHalf}
-                      y={-hubHalf}
-                      width={hubHalf * 2}
-                      height={hubHalf * 2}
-                      rx={isDiamondHub ? hubHalf * 0.24 : hubHalf * 0.35}
-                      transform={isDiamondHub ? 'rotate(45)' : undefined}
-                      fill={hubFill}
-                      fillOpacity={meta.dimmed ? 0.32 : 0.96}
-                      stroke={isHome ? '#f5d478' : isCurrent ? '#4f9cf9' : '#14161a'}
-                      strokeWidth={isHome || isCurrent ? 2.6 : 1.6}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    {isPinned && !meta.dimmed && (
+                    {isPinned && !meta.dimmed && !isRoyalHub && !isRoyalRedHub && (
                       <circle r={rMap * 0.28} fill="#14161a" />
                     )}
                   </>
@@ -843,10 +924,19 @@ export function RoadGraph({
               <div className="muted small cap">
                 {tooltip.zone.kind === 'road'
                   ? `Road hub${getZoneCodeInfo(tooltip.zone) ? ` · ${getZoneCodeInfo(tooltip.zone)!.label}` : ''}`
-                  : `${tooltip.zone.color} zone exit`}
+                  : tooltip.zone.id === BRECILIEN_ID
+                    ? 'Mists city · static Deep Road portal'
+                    : `${tooltip.zone.color} zone exit`}
               </div>
-              {tooltip.conns.length > 0 && (
+              {(tooltip.conns.length > 0 || tooltip.hasStaticBrecilien) && (
                 <ul className="tip-list">
+                  {tooltip.hasStaticBrecilien && (
+                    <li>
+                      <i className="dot-sz brec" />
+                      <span>Brecilien</span>
+                      <b className="brec-time">static</b>
+                    </li>
+                  )}
                   {tooltip.conns.slice(0, 8).map((c) => {
                     const other = zoneById.get(c.from === tooltip.zone.id ? c.to : c.from);
                     const left = (c.expiresAt - now) / 60_000;
@@ -869,15 +959,29 @@ export function RoadGraph({
                   {tooltip.from ? <ZoneName zone={tooltip.from} /> : tooltip.conn.from} → {tooltip.to ? <ZoneName zone={tooltip.to} /> : tooltip.conn.to}
                 </strong>
               </div>
-              <div className="tip-meta">
-                <i className={`dot-sz ${tooltip.conn.size === 20 ? 's20' : 's7'}`} />
-                <span>{tooltip.conn.size}-man</span>
-                <span>·</span>
-                <b className={(tooltip.conn.expiresAt - now) / 60_000 < 120 ? 'warn-time' : ''}>
-                  {formatExactRemaining((tooltip.conn.expiresAt - now) / 60_000)}
-                </b>
-              </div>
-              <div className="muted small">Mapped by {tooltip.conn.createdBy}</div>
+              {tooltip.isStatic ? (
+                <>
+                  <div className="tip-meta">
+                    <i className="dot-sz brec" />
+                    <span>Static portal</span>
+                    <span>·</span>
+                    <b className="brec-time">permanent (one-way)</b>
+                  </div>
+                  <div className="muted small">Always connects to Brecilien</div>
+                </>
+              ) : (
+                <>
+                  <div className="tip-meta">
+                    <i className={`dot-sz ${tooltip.conn.size === 20 ? 's20' : 's7'}`} />
+                    <span>{tooltip.conn.size}-man</span>
+                    <span>·</span>
+                    <b className={(tooltip.conn.expiresAt - now) / 60_000 < 120 ? 'warn-time' : ''}>
+                      {formatExactRemaining((tooltip.conn.expiresAt - now) / 60_000)}
+                    </b>
+                  </div>
+                  <div className="muted small">Mapped by {tooltip.conn.createdBy}</div>
+                </>
+              )}
             </>
           )}
         </div>
@@ -893,14 +997,18 @@ export function RoadGraph({
         </div>
       )}
 
-      {/* Small legend: blue = 7-man, yellow = 20-man, <2h fade, hub vs R/RR diamonds vs exit shapes */}
+      {/* Small legend: blue = 7-man, yellow = 20-man, <2h fade, hub vs R/RR crowns vs exit shapes */}
       <div className="legend">
         <span><i className="lg s7" />7-man</span>
         <span><i className="lg s20" />20-man</span>
         <span><i className="lg warn-lg" />&lt;2h</span>
         <span><i className="sq hub-sq" />Hub</span>
-        <span title="R - Royal"><i className="dia r-dia" />R</span>
-        <span title="RR - Royal Red"><i className="dia rr-dia" />RR</span>
+        <span title="R - Royal (Royal continent road)">
+          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><RoyalRoadGlyph r={8.5} /></svg>R
+        </span>
+        <span title="RR - Royal Red (Caerleon / Black Market road)">
+          <svg width="13" height="13" viewBox="-10 -10 20 20" aria-hidden="true"><BlackMarketRoadGlyph r={8.5} /></svg>RR
+        </span>
         <span><i className="dot exit-dot" />Exit</span>
       </div>
     </div>

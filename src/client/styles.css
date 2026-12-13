@@ -217,9 +217,11 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .tip-list span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tip-list b { font-variant-numeric: tabular-nums; font-size: 11.5px; white-space: nowrap; }
 .warn-time { color: var(--warn); }
+.brec-time { color: #6fd0d8; }
 .dot-sz { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .dot-sz.s7 { background: var(--s7); }
 .dot-sz.s20 { background: var(--s20); }
+.dot-sz.brec { background: #6fd0d8; }
 
 /* Small legend */
 .legend {
@@ -227,13 +229,11 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
   background: #181b21e8; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--muted); z-index: 3;
 }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend svg { flex: none; display: block; }
 .lg { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
 .lg.s7 { background: var(--s7); } .lg.s20 { background: var(--s20); }
 .lg.warn-lg { background: linear-gradient(90deg, var(--warn), transparent); }
 .sq.hub-sq { width: 10px; height: 10px; background: #d8e0ec; border-radius: 2px; display: inline-block; }
-.dia { width: 9px; height: 9px; border-radius: 2px; transform: rotate(45deg); display: inline-block; margin: 0 1px; }
-.dia.r-dia { background: #38bdf8; }
-.dia.rr-dia { background: #ef5350; }
 .dot.exit-dot { width: 10px; height: 10px; background: #5b82b0; border-radius: 50%; display: inline-block; }
 
 /* Phones / narrow viewports */

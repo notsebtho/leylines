@@ -1,4 +1,4 @@
-import { zoneById } from '../shared/zones';
+import { realZoneId, zoneById } from '../shared/zones';
 import type { Connection } from '../shared/types';
 import type { Pt } from './layout';
 
@@ -59,7 +59,7 @@ export function buildRoadGraph(conns: Connection[], extraHubs: string[] = []): R
   const exitsByHub = new Map<string, string[]>();
 
   for (const id of adj.keys()) {
-    const z = zoneById.get(id);
+    const z = zoneById.get(realZoneId(id));
     if (z?.kind === 'road') {
       roles.set(id, 'hub');
       hubs.push(id);

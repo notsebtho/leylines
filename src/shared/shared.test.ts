@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseLine, parseTime } from './parse';
-import { getZoneCodeInfo, resolveZone, searchZones, zoneById, zones } from './zones';
+import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, getZoneCodeInfo, resolveZone, searchZones, zoneById, zones } from './zones';
 import { findRoute } from './route';
 import type { Connection } from './types';
 
@@ -136,5 +136,28 @@ describe('findRoute', () => {
     ];
     const shortcut = findRoute(martlock, martlockPortal, viaRoads, { now, portalBind: fortSterlingPortal })!;
     expect(shortcut.map((s) => s.zone.id)).toEqual([martlock, road.id, martlockPortal]);
+  });
+
+  it('includes Brecilien and its 10 permanent one-way static Deep Road portals (including Hiles-Izizaum)', () => {
+    expect(zoneById.get(BRECILIEN_ID)?.name).toBe('Brecilien');
+    expect(BRECILIEN_STATIC_ROADS).toHaveLength(10);
+    expect(BRECILIEN_STATIC_ROADS).toContain('TNL-148'); // Hiles-Izizaum
+
+    const now = Date.now();
+    const sectun = 'TNL-183';
+    const hiles = 'TNL-148';
+    const cieitos = 'TNL-350';
+    const conns: Connection[] = [
+      { id: 1, from: sectun, to: hiles, size: 7, expiresAt: now + 120 * 60_000, createdBy: 'a', createdAt: now, updatedAt: now },
+    ];
+
+    // Route into Brecilien via Hiles-Izizaum works automatically via staticPortal
+    const toBrec = findRoute(sectun, BRECILIEN_ID, conns, { now })!;
+    expect(toBrec.map((s) => s.zone.id)).toEqual([sectun, hiles, BRECILIEN_ID]);
+    expect(toBrec.at(-1)?.staticPortal).toBe(true);
+
+    // Static portals are strictly one-way INTO Brecilien — cannot route out of Brecilien to another Deep Road
+    expect(findRoute(BRECILIEN_ID, cieitos, conns, { now })).toBeNull();
+    expect(findRoute(hiles, cieitos, conns, { now })).toBeNull();
   });
 });
