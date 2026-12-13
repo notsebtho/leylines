@@ -1,17 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FlagReview, MemberStats } from '../shared/types';
 import { zoneById } from '../shared/zones';
-import { portalName } from '../shared/parse';
+import { formatAgo, portalName } from '../shared/parse';
 import { api } from './api';
-
-function formatAgo(at: number): string {
-  const mins = Math.max(0, Math.round((Date.now() - at) / 60_000));
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.round(mins / 60);
-  if (hrs < 48) return `${hrs}h ago`;
-  return `${Math.round(hrs / 24)}d ago`;
-}
 
 export function Stats({ isAdmin, onFlagsChange }: { isAdmin: boolean; onFlagsChange?: (count: number) => void }) {
   const [days, setDays] = useState(7);

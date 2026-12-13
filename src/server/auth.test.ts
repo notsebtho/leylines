@@ -323,3 +323,34 @@ describe('wrong-entry flag admin review', () => {
     expect(db.stats('main', 0).find((s) => s.userId === 'mapper')).toMatchObject({ flaggedWrong: 2, accuracy: 0.5 });
   });
 });
+
+describe('shared zone notes', () => {
+  it('stores zone-scoped notes with author/timestamp and restricts deletion to author or admin', () => {
+    const db = openDb(':memory:');
+    db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
+    db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
+    db.upsertUser({ id: 'adm', username: 'admin', discordName: 'Officer', avatar: null, guilds: ['g1'], roles: [], guildOwner: true });
+
+    const n1 = db.addNote('main', 'u1', 'TNL-183', 'West HO belongs to Friendly Guild');
+    const n2 = db.addNote('main', 'u2', 'TNL-183', 'East HO is hostile, watch gate');
+    const n3 = db.addNote('main', 'u1', 'TNL-225', 'Royal red tunnel');
+
+    expect(n1).toMatchObject({ zoneId: 'TNL-183', body: 'West HO belongs to Friendly Guild', createdBy: 'Alice', createdById: 'u1' });
+    expect(n1.createdAt).toBeGreaterThan(0);
+
+    expect(db.listNotes('main')).toHaveLength(3);
+    expect(db.listNotes('main', 'TNL-183').map((n) => n.id)).toEqual([n2.id, n1.id]);
+    expect(db.listNotes('main', 'TNL-225').map((n) => n.id)).toEqual([n3.id]);
+
+    // Non-author non-admin cannot delete someone else's note
+    expect(db.deleteNote('main', n1.id, 'u2', false)).toEqual({ ok: false, forbidden: true });
+
+    // Author can delete their own note
+    expect(db.deleteNote('main', n1.id, 'u1', false)).toEqual({ ok: true, zoneId: 'TNL-183' });
+    expect(db.listNotes('main', 'TNL-183').map((n) => n.id)).toEqual([n2.id]);
+
+    // Admin can delete any note
+    expect(db.deleteNote('main', n2.id, 'adm', true)).toEqual({ ok: true, zoneId: 'TNL-183' });
+    expect(db.listNotes('main', 'TNL-183')).toEqual([]);
+  });
+});

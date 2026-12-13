@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zoneById, type Zone } from '../shared/zones';
-import type { AuthStatus, Connection } from '../shared/types';
+import type { AuthStatus, Connection, ZoneNote } from '../shared/types';
 import { PORTAL_BIND_IDS, PORTAL_BINDS, type RouteStep } from '../shared/route';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
 import { formatMinutes, portalName } from '../shared/parse';
@@ -74,6 +74,7 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(() => readAuthError());
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [conns, setConns] = useState<Connection[]>([]);
+  const [notes, setNotes] = useState<ZoneNote[]>([]);
   const [now, setNow] = useState(Date.now());
   const [tab, setTab] = useState<Tab>('add');
   const [mode, setMode] = useState<EntryMode>(() => (store.get('rm.mode') as EntryMode) || 'form');
@@ -211,15 +212,22 @@ export function App() {
   useEffect(() => {
     if (!hasAccess) return;
     api.list().then(setConns).catch(() => {});
+    api.notes().then(setNotes).catch(() => {});
     if (isAdmin) {
       api.flags().then((list) => setPendingFlags(list.length)).catch(() => {});
     } else {
       setPendingFlags(0);
     }
     const stop = api.stream((m) => {
-      setConns((cs) => (m.type === 'delete' ? cs.filter((c) => c.id !== m.id) : [...cs.filter((c) => c.id !== m.conn.id), m.conn]));
-      if (m.type === 'delete' && isAdmin) {
-        api.flags().then((list) => setPendingFlags(list.length)).catch(() => {});
+      if (m.type === 'note:add') {
+        setNotes((ns) => [m.note, ...ns.filter((n) => n.id !== m.note.id)]);
+      } else if (m.type === 'note:delete') {
+        setNotes((ns) => ns.filter((n) => n.id !== m.id));
+      } else {
+        setConns((cs) => (m.type === 'delete' ? cs.filter((c) => c.id !== m.id) : [...cs.filter((c) => c.id !== m.conn.id), m.conn]));
+        if (m.type === 'delete' && isAdmin) {
+          api.flags().then((list) => setPendingFlags(list.length)).catch(() => {});
+        }
       }
     });
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -229,6 +237,8 @@ export function App() {
   const logout = async () => {
     await api.logout().catch(() => {});
     setConns([]);
+    setNotes([]);
+    setPendingFlags(0);
     setHome(null);
     setAuth({ authMode: 'discord', user: null });
   };
@@ -304,6 +314,24 @@ export function App() {
     () => visibleConns.filter((c) => c.expiresAt > now),
     [visibleConns, now],
   );
+  const notesByZone = useMemo(() => {
+    const map = new Map<string, ZoneNote[]>();
+    for (const n of notes) {
+      const list = map.get(n.zoneId);
+      if (list) list.push(n);
+      else map.set(n.zoneId, [n]);
+    }
+    return map;
+  }, [notes]);
+  const currentUserId = auth?.authMode === 'discord' ? (auth.user?.id ?? null) : (devUser || null);
+  const addZoneNote = async (zoneId: string, body: string) => {
+    const note = await api.addNote(zoneId, body);
+    setNotes((ns) => [note, ...ns.filter((n) => n.id !== note.id)]);
+  };
+  const deleteZoneNote = async (id: number) => {
+    await api.deleteNote(id);
+    setNotes((ns) => ns.filter((n) => n.id !== id));
+  };
 
   if (!auth) {
     return (
@@ -447,6 +475,12 @@ export function App() {
             zone={selected} conns={live} now={now} isHome={selected.id === effectiveHome}
             flatView={flatView}
             onToggleFlatView={() => saveFlatView(!flatView)}
+            notes={notesByZone.get(selected.id) ?? []}
+            canEdit={canEdit}
+            isAdmin={isAdmin}
+            currentUserId={currentUserId}
+            onAddNote={(body) => addZoneNote(selected.id, body)}
+            onDeleteNote={deleteZoneNote}
             onRouteTo={() => { setRouteTo((r) => ({ zone: selected, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
             onSetHome={() => saveHome(selected.id)}
             onPick={(z) => { selectNode(z); center(z.id); }}
@@ -527,6 +561,7 @@ export function App() {
             route={activeRoute}
             focus={focus}
             showAllTimers={showAllTimers}
+            notesByZone={notesByZone}
             hoveredNodeId={hoveredNodeId}
             hoveredConnId={hoveredConnId}
             onHoverNode={setHoveredNodeId}

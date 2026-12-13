@@ -328,6 +328,25 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .kv li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .kv b { font-weight: 500; font-variant-numeric: tabular-nums; }
 .zone-panel section h3 { margin: 6px 0; }
+.zone-notes { display: flex; flex-direction: column; gap: 8px; }
+.zone-notes h3 { margin: 2px 0 0; }
+.note-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.note-item { padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
+.note-body { font-size: 13.5px; line-height: 1.38; white-space: pre-wrap; word-break: break-word; }
+.note-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.note-meta strong { color: var(--text); font-weight: 500; }
+.note-del { padding: 2px 6px; min-height: 24px; font-size: 11.5px; }
+.note-form { display: flex; flex-direction: column; gap: 6px; }
+.note-form textarea {
+  width: 100%; resize: vertical; min-height: 54px; padding: 8px 10px; border-radius: 6px;
+  background: var(--bg); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13.5px;
+}
+.note-form textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.note-form-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.note-form-bar button { padding: 6px 12px; min-height: 32px; font-size: 13px; flex: none; }
+.tip-notes { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.tip-note-body { font-size: 12.5px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; max-height: 4.2em; overflow: hidden; }
+.note-pip { pointer-events: none; }
 .ghost.wide { padding: 10px; font-size: 13px; }
 .zone-pic { width: 100%; aspect-ratio: 1; background: #14171e; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; position: relative; }
 .zone-pic-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }

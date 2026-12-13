@@ -10,7 +10,7 @@ import {
   zoneById,
   type Zone,
 } from '../shared/zones';
-import type { Connection } from '../shared/types';
+import type { Connection, ZoneNote } from '../shared/types';
 import type { RouteStep } from '../shared/route';
 import type { Pt } from './layout';
 import {
@@ -23,7 +23,7 @@ import {
 } from './roadLayout';
 import { placeLabels, type LabelCandidate, type ScreenNode, type ScreenSegment } from './labelLayout';
 import { COLOR_7, COLOR_20, formatExactRemaining, getEdgeVisual, WARN_MINUTES } from './edgeStyle';
-import { portalName } from '../shared/parse';
+import { formatAgo, portalName } from '../shared/parse';
 import { BlackMarketRoadGlyph, CITY_MARKERS, CityGlyph, RoyalRoadGlyph } from './RoyalCityIcon';
 import { ZoneName } from './ZoneName';
 import { HomeIcon, HomeRing } from './HomeRing';
@@ -37,6 +37,7 @@ interface Props {
   route: RouteStep[] | null;
   focus: { id: string; n: number } | null;
   showAllTimers?: boolean;
+  notesByZone?: Map<string, ZoneNote[]>;
   hoveredNodeId: string | null;
   hoveredConnId: number | null;
   onHoverNode: (id: string | null) => void;
@@ -76,6 +77,7 @@ export function RoadGraph({
   route,
   focus,
   showAllTimers = false,
+  notesByZone,
   hoveredNodeId,
   hoveredConnId,
   onHoverNode,
@@ -778,6 +780,7 @@ export function RoadGraph({
             const isRoyalHub = z.type === 'TUNNEL_ROYAL';
             const isRoyalRedHub = z.type === 'TUNNEL_ROYAL_RED';
             const hubFill = z.hideout ? '#e2c066' : isCollapsed ? '#c4d0e0' : '#d8e0ec';
+            const hasNotes = (notesByZone?.get(rid)?.length ?? 0) > 0;
 
             return (
               <g
@@ -888,6 +891,23 @@ export function RoadGraph({
                       vectorEffect="non-scaling-stroke"
                     />
                   </>
+                )}
+                {hasNotes && (
+                  <g className="note-pip" transform={`translate(${rMap * 0.92},${-rMap * 0.92})`}>
+                    <rect
+                      x={-rMap * 0.44}
+                      y={-rMap * 0.48}
+                      width={rMap * 0.88}
+                      height={rMap * 0.96}
+                      rx={rMap * 0.16}
+                      fill="#f5f0e1"
+                      stroke="#14161a"
+                      strokeWidth={1.3}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <line x1={-rMap * 0.22} y1={-rMap * 0.12} x2={rMap * 0.22} y2={-rMap * 0.12} stroke="#14161a" strokeWidth={1.1} vectorEffect="non-scaling-stroke" />
+                    <line x1={-rMap * 0.22} y1={rMap * 0.16} x2={rMap * 0.14} y2={rMap * 0.16} stroke="#14161a" strokeWidth={1.1} vectorEffect="non-scaling-stroke" />
+                  </g>
                 )}
               </g>
             );
@@ -1045,6 +1065,21 @@ export function RoadGraph({
                   {tooltip.conns.length > 8 && <li className="muted">+{tooltip.conns.length - 8} more…</li>}
                 </ul>
               )}
+              {(() => {
+                const zNotes = notesByZone?.get(tooltip.zone.id);
+                if (!zNotes || zNotes.length === 0) return null;
+                return (
+                  <div className="tip-notes">
+                    {zNotes.slice(0, 2).map((n) => (
+                      <div key={n.id} className="tip-note">
+                        <div className="tip-note-body">{n.body}</div>
+                        <div className="muted small">{n.createdBy} · {formatAgo(n.createdAt, now)}</div>
+                      </div>
+                    ))}
+                    {zNotes.length > 2 && <div className="muted small">+{zNotes.length - 2} more note{zNotes.length - 2 === 1 ? '' : 's'}…</div>}
+                  </div>
+                );
+              })()}
             </>
           ) : (
             <>

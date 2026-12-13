@@ -59,6 +59,15 @@ export interface FlagReview {
   flaggedAt: number;
 }
 
+export interface ZoneNote {
+  id: number;
+  zoneId: string;
+  body: string;
+  createdBy: string;
+  createdById: string;
+  createdAt: number;
+}
+
 export interface NewConnection {
   from: string;
   to: string;

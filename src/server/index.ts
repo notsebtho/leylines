@@ -200,6 +200,39 @@ app.post<{ Params: { map: string; id: string }; Body: { decision?: 'approve' | '
   },
 );
 
+app.get<{ Params: { map: string }; Querystring: { zone?: string } }>('/api/maps/:map/notes', async (req, reply) => {
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
+  return db.listNotes(req.params.map, req.query.zone?.trim() || undefined);
+});
+
+app.post<{ Params: { map: string }; Body: { zoneId?: string; body?: string } }>('/api/maps/:map/notes', async (req, reply) => {
+  const { map } = req.params;
+  const user = await auth.requireMapAccess(req, reply, map, 'edit');
+  if (!user) return;
+  const zoneId = String(req.body?.zoneId ?? '').trim();
+  const zone = zoneById.get(zoneId);
+  if (!zone) return reply.code(400).send({ error: 'Unknown zone' });
+  const body = String(req.body?.body ?? '').trim();
+  if (!body) return reply.code(400).send({ error: 'Note cannot be empty' });
+  if (body.length > 500) return reply.code(400).send({ error: 'Note must be 500 characters or fewer' });
+  const note = db.addNote(map, user.id, zone.id, body);
+  broadcast(map, { type: 'note:add', note });
+  return note;
+});
+
+app.delete<{ Params: { map: string; id: string } }>('/api/maps/:map/notes/:id', async (req, reply) => {
+  const { map } = req.params;
+  const user = await auth.requireMapAccess(req, reply, map, 'edit');
+  if (!user) return;
+  const id = Number(req.params.id);
+  const res = db.deleteNote(map, id, user.id, user.access === 'admin');
+  if (!res.ok) {
+    return reply.code(res.forbidden ? 403 : 404).send({ error: res.forbidden ? 'Only the author or an admin can delete this note' : 'Note not found' });
+  }
+  broadcast(map, { type: 'note:delete', id, zoneId: res.zoneId });
+  return { ok: true };
+});
+
 app.post<{ Params: { map: string }; Body: { ids: number[] } }>('/api/maps/:map/route-used', async (req, reply) => {
   const user = await auth.requireMapAccess(req, reply, req.params.map, 'view');
   if (!user) return;

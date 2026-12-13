@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
-import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection } from '../shared/types';
+import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection, ZoneNote } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
 
 export interface UserRecord {
@@ -90,6 +90,16 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       created_at integer not null
     );
     create index if not exists sessions_expires on sessions(expires_at);
+    create table if not exists zone_notes (
+      id integer primary key,
+      map_id text not null references maps(id),
+      zone_id text not null,
+      body text not null,
+      created_by text not null,
+      created_at integer not null,
+      deleted_at integer
+    );
+    create index if not exists zone_notes_map_zone on zone_notes(map_id, deleted_at, zone_id, created_at);
   `);
   // added after the first version: guild home (a Roads hideout zone, usually)
   if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'home_zone')) {
@@ -164,6 +174,16 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   };
   const selectConn = `select c.*, coalesce(u.discord_name, c.created_by) created_by_name
                       from connections c left join users u on u.id = c.created_by`;
+  const selectNote = `select n.*, coalesce(u.discord_name, n.created_by) created_by_name
+                      from zone_notes n left join users u on u.id = n.created_by`;
+  const noteRow = (r: any): ZoneNote => ({
+    id: r.id,
+    zoneId: r.zone_id,
+    body: r.body,
+    createdBy: r.created_by_name ?? r.created_by,
+    createdById: r.created_by,
+    createdAt: r.created_at,
+  });
   const logEvent = db.prepare(
     `insert into events (map_id,user,kind,connection_id,credited_to,reason,at,review_status,reviewed_by,reviewed_at) values (?,?,?,?,?,?,?,?,?,?)`,
   );
@@ -442,6 +462,36 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         )
         .run(status, adminId, Date.now(), eventId, mapId);
       return info.changes > 0;
+    },
+
+    listNotes(mapId: string, zoneId?: string): ZoneNote[] {
+      if (zoneId) {
+        return db
+          .prepare(`${selectNote} where n.map_id=? and n.zone_id=? and n.deleted_at is null order by n.created_at desc, n.id desc`)
+          .all(mapId, zoneId)
+          .map(noteRow);
+      }
+      return db
+        .prepare(`${selectNote} where n.map_id=? and n.deleted_at is null order by n.created_at desc, n.id desc`)
+        .all(mapId)
+        .map(noteRow);
+    },
+
+    addNote(mapId: string, userId: string, zoneId: string, body: string): ZoneNote {
+      const now = Date.now();
+      const cleaned = body.trim().slice(0, 500);
+      const info = db
+        .prepare(`insert into zone_notes (map_id,zone_id,body,created_by,created_at) values (?,?,?,?,?)`)
+        .run(mapId, zoneId, cleaned, userId, now);
+      return noteRow(db.prepare(`${selectNote} where n.id=?`).get(info.lastInsertRowid));
+    },
+
+    deleteNote(mapId: string, id: number, actorId: string, isAdmin: boolean): { ok: true; zoneId: string } | { ok: false; forbidden?: boolean } {
+      const n = db.prepare(`select id, zone_id, created_by from zone_notes where id=? and map_id=? and deleted_at is null`).get(id, mapId) as any;
+      if (!n) return { ok: false };
+      if (!isAdmin && n.created_by !== actorId) return { ok: false, forbidden: true };
+      db.prepare(`update zone_notes set deleted_at=? where id=?`).run(Date.now(), id);
+      return { ok: true, zoneId: n.zone_id };
     },
 
     /** Credit the people whose portals a member actually routed through. */

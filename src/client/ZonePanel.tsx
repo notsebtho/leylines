@@ -1,8 +1,8 @@
 import { HomeIcon } from './HomeRing';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { BRECILIEN_ID, BRECILIEN_STATIC_ROADS, BRECILIEN_STATIC_ROAD_SET, getZoneCodeInfo, zoneById, type Zone } from '../shared/zones';
-import { formatMinutes, portalName } from '../shared/parse';
-import type { Connection } from '../shared/types';
+import { formatAgo, formatMinutes, portalName } from '../shared/parse';
+import type { Connection, ZoneNote } from '../shared/types';
 import { ZoneBadge } from './ZoneBadge';
 import { ZoneName } from './ZoneName';
 import {
@@ -339,17 +339,59 @@ interface Props {
   isHome: boolean;
   flatView: boolean;
   onToggleFlatView: () => void;
+  notes: ZoneNote[];
+  canEdit: boolean;
+  isAdmin: boolean;
+  currentUserId: string | null;
+  onAddNote: (body: string) => Promise<void>;
+  onDeleteNote: (id: number) => Promise<void>;
   onRouteTo: () => void;
   onSetHome: () => void;
   onPick: (z: Zone) => void;
 }
 
-export function ZonePanel({ zone, conns, now, isHome, flatView, onToggleFlatView, onRouteTo, onSetHome, onPick }: Props) {
+export function ZonePanel({
+  zone,
+  conns,
+  now,
+  isHome,
+  flatView,
+  onToggleFlatView,
+  notes,
+  canEdit,
+  isAdmin,
+  currentUserId,
+  onAddNote,
+  onDeleteNote,
+  onRouteTo,
+  onSetHome,
+  onPick,
+}: Props) {
   const [d, setD] = useState<Details | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteErr, setNoteErr] = useState<string | null>(null);
   useEffect(() => {
     setD(null);
+    setNoteDraft('');
+    setNoteErr(null);
     if (zone.kind === 'road') loadDetails().then((all) => setD(all[zone.id] ?? null));
   }, [zone]);
+
+  const submitNote = async () => {
+    const body = noteDraft.trim();
+    if (!body || noteBusy) return;
+    setNoteBusy(true);
+    setNoteErr(null);
+    try {
+      await onAddNote(body);
+      setNoteDraft('');
+    } catch (e) {
+      setNoteErr((e as Error).message);
+    } finally {
+      setNoteBusy(false);
+    }
+  };
   const links = conns.filter((c) => c.from === zone.id || c.to === zone.id);
   const codeInfo = getZoneCodeInfo(zone);
   const isBrecilien = zone.id === BRECILIEN_ID;
@@ -374,6 +416,66 @@ export function ZonePanel({ zone, conns, now, isHome, flatView, onToggleFlatView
         <p className="muted cap">{label}</p>
       </div>
       <button className="primary" onClick={onRouteTo}>Route here</button>
+
+      {(notes.length > 0 || canEdit) && (
+        <section className="zone-notes">
+          <h3>Notes{notes.length > 0 ? ` (${notes.length})` : ''}</h3>
+          {notes.length > 0 && (
+            <ul className="note-list">
+              {notes.map((n) => {
+                const canDelete = isAdmin || (currentUserId !== null && n.createdById === currentUserId);
+                return (
+                  <li key={n.id} className="note-item">
+                    <div className="note-body">{n.body}</div>
+                    <div className="note-meta">
+                      <span>
+                        <strong>{n.createdBy}</strong> ·{' '}
+                        <time title={new Date(n.createdAt).toLocaleString()}>{formatAgo(n.createdAt, now)}</time>
+                      </span>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          className="ghost note-del"
+                          title="Delete note"
+                          onClick={() => onDeleteNote(n.id).catch((e) => setNoteErr((e as Error).message))}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {canEdit && (
+            <form
+              className="note-form"
+              onSubmit={(e) => { e.preventDefault(); submitNote(); }}
+            >
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={noteDraft}
+                onChange={(e) => { setNoteDraft(e.target.value); setNoteErr(null); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    submitNote();
+                  }
+                }}
+                placeholder="Add shared note (e.g. hideout owner, intel)…"
+              />
+              <div className="note-form-bar">
+                {noteErr ? <span className="err small">{noteErr}</span> : <span className="muted small">Visible to everyone on this map</span>}
+                <button className="secondary" type="submit" disabled={noteBusy || !noteDraft.trim()}>
+                  {noteBusy ? 'Saving…' : 'Add note'}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
 
       {zone.kind === 'road' && (d ? (
         <>
