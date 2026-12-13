@@ -354,3 +354,88 @@ describe('shared zone notes', () => {
     expect(db.listNotes('main', 'TNL-183')).toEqual([]);
   });
 });
+
+describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
+  it('excludes api from leaderboard, awards 10k per HO-connected route up to 250k/UTC day, and 500k daily Royal bonus separately', () => {
+    const db = openDb(':memory:');
+    db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
+    db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
+    db.upsertUser({ id: 'adm', username: 'admin', discordName: 'Officer', avatar: null, guilds: ['g1'], roles: [], guildOwner: true });
+
+    const day1 = Date.UTC(2026, 11, 13, 12, 0, 0);
+    const day2 = Date.UTC(2026, 11, 14, 0, 5, 0); // next UTC day
+
+    // API entries must NOT appear on leaderboard or earn silver
+    const apiRes = db.upsert('main', 'api', { from: 'TNL-183', to: 'TNL-001', size: 7, minutesLeft: 240 }, day1);
+    expect(apiRes.silverEarned).toBe(0);
+    expect(db.stats('main', 0).find((s) => s.userId === 'api')).toBeUndefined();
+
+    // Disconnected portal NOT linked to HO (Sectun-Qinsom = TNL-183) earns 0 silver
+    const disconn = db.upsert('main', 'u1', { from: 'TNL-100', to: 'TNL-101', size: 7, minutesLeft: 240 }, day1);
+    expect(disconn.silverEarned).toBe(0);
+
+    // Connecting TNL-001 -> TNL-100 links TNL-100 -> TNL-101 to HO too (inward/bridging scouting awards both!)
+    const bridge = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-100', size: 7, minutesLeft: 240 }, day1);
+    expect(bridge.silverEarned).toBe(20_000);
+    expect(bridge.royalBonus).toBe(false);
+
+    // Delete-and-readd of the same live pair cannot farm extra silver
+    expect(db.remove('main', 'u1', bridge.conn.id, 'collapsed')).toBe(true);
+    const readd = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-100', size: 7, minutesLeft: 240 }, day1 + 10_000);
+    expect(readd.silverEarned).toBe(0);
+
+    // Connecting HO to Brecilien (5003) or Outlands black zone (4358) does NOT trigger the Royal bonus
+    const blackExit = db.upsert('main', 'u1', { from: 'TNL-001', to: '4358', size: 7, minutesLeft: 240 }, day1 + 20_000);
+    expect(blackExit.silverEarned).toBe(10_000);
+    expect(blackExit.royalBonus).toBe(false);
+    const brecExit = db.upsert('main', 'u1', { from: 'TNL-001', to: '5003', size: 7, minutesLeft: 240 }, day1 + 30_000);
+    expect(brecExit.silverEarned).toBe(10_000);
+    expect(brecExit.royalBonus).toBe(false);
+
+    // Fill Alice up to the 250k/day connection cap (she already has 40k -> add 23 more = 21 rewarded + 2 capped)
+    for (let i = 0; i < 23; i++) {
+      const target = `TNL-${String(20 + i).padStart(3, '0')}`;
+      db.upsert('main', 'u1', { from: 'TNL-001', to: target, size: 7, minutesLeft: 240 }, day1 + 40_000 + i * 1000);
+    }
+    const statusAtCap = db.rewardsStatus('main', 'u1', day1 + 100_000);
+    expect(statusAtCap.myTodayConnectionSilver).toBe(250_000);
+    expect(statusAtCap.myBalance).toBe(250_000);
+    expect(statusAtCap.royalClaimedBy).toBeNull();
+
+    // Even AT the 250k/day cap, finding the first Royal connection of the UTC day (3249 = Bellever Tor, blue Royal) awards 500k!
+    const royal1 = db.upsert('main', 'u1', { from: 'TNL-001', to: '3249', size: 7, minutesLeft: 240 }, day1 + 120_000);
+    expect(royal1.royalBonus).toBe(true);
+    expect(royal1.silverEarned).toBe(500_000);
+    expect(db.rewardsStatus('main', 'u1', day1 + 120_000)).toMatchObject({
+      myBalance: 750_000,
+      myTodayConnectionSilver: 250_000,
+      royalClaimedBy: { userId: 'u1', user: 'Alice', zoneName: 'Bellever Tor' },
+    });
+
+    // Second Royal connection on the same UTC day by Bob does NOT get the 500k bonus (only 10k connection silver)
+    const royal2 = db.upsert('main', 'u2', { from: 'TNL-001', to: '3220', size: 7, minutesLeft: 240 }, day1 + 130_000);
+    expect(royal2.royalBonus).toBe(false);
+    expect(royal2.silverEarned).toBe(10_000);
+
+    // If an admin confirms Alice's fake Royal entry as wrong, her 500k bonus is revoked AND today's Royal bonus re-opens!
+    expect(db.remove('main', 'adm', royal1.conn.id, 'wrong', { isAdmin: true })).toBe(true);
+    expect(db.rewardsStatus('main', 'u1', day1 + 140_000).myBalance).toBe(250_000);
+    expect(db.rewardsStatus('main', 'u2', day1 + 140_000).royalClaimedBy).toBeNull();
+
+    // Bob now maps another Royal connection on day1 -> claims the reopened 500k bonus!
+    const royal3 = db.upsert('main', 'u2', { from: 'TNL-001', to: '1220', size: 7, minutesLeft: 240 }, day1 + 150_000);
+    expect(royal3.royalBonus).toBe(true);
+    expect(royal3.silverEarned).toBe(510_000);
+    expect(db.rewardsStatus('main', 'u2', day1 + 150_000).myBalance).toBe(520_000);
+
+    // Next UTC day resets both the 250k daily cap and the daily Royal bonus!
+    const nextDayRoyal = db.upsert('main', 'u1', { from: 'TNL-183', to: '2009', size: 7, minutesLeft: 240 }, day2);
+    expect(nextDayRoyal.royalBonus).toBe(true);
+    expect(nextDayRoyal.silverEarned).toBe(510_000);
+    expect(db.rewardsStatus('main', 'u1', day2).myBalance).toBe(760_000);
+
+    // Admin payout settles Alice's unpaid balance to 0
+    expect(db.recordPayout('main', 'u1', 'adm', undefined, day2 + 1000)).toEqual({ paid: 760_000, balance: 0 });
+    expect(db.rewardsStatus('main', 'u1', day2 + 1000).myBalance).toBe(0);
+  });
+});

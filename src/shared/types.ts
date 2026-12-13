@@ -44,6 +44,23 @@ export interface MemberStats {
   flaggedWrong: number;
   /** Share of this member's entries not later confirmed wrong by an admin, 0–1. */
   accuracy: number;
+  /** Current unpaid silver balance (all-time). */
+  silverBalance: number;
+  /** Silver earned within the requested stats window. */
+  silverEarned: number;
+  /** Number of 500k daily Royal bonuses won within the requested stats window. */
+  royalBonuses: number;
+}
+
+export interface RewardsStatus {
+  dayUtc: string;
+  hoZoneId: string;
+  connectionReward: number;
+  dailyCap: number;
+  royalBonus: number;
+  myBalance: number;
+  myTodayConnectionSilver: number;
+  royalClaimedBy: { userId: string; user: string; zoneName: string | null; at: number } | null;
 }
 
 export interface FlagReview {

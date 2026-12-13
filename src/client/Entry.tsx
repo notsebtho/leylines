@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Zone } from '../shared/zones';
-import { DEFAULT_SIZE, SIZES, formatMinutes, parseLine, parseTime, portalName, type PortalSize } from '../shared/parse';
+import { DEFAULT_SIZE, SIZES, formatMinutes, formatSilver, parseLine, parseTime, portalName, type PortalSize } from '../shared/parse';
 import { api } from './api';
 import { ZonePicker } from './ZonePicker';
 import { ZoneBadge } from './ZoneBadge';
@@ -29,7 +29,10 @@ function useSave(from: Zone | null, setFrom: (z: Zone) => void) {
     setBusy(true);
     try {
       const r = await api.add({ from: src.id, to: to.id, size, minutesLeft: minutes, seenMinutesAgo: seenAgo });
-      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, ${portalName(size).toLowerCase()}` });
+      const bonusNote = r.silverEarned && r.silverEarned > 0
+        ? ` · +${formatSilver(r.silverEarned)} silver${r.royalBonus ? ' (500k Royal bonus!)' : ''}`
+        : '';
+      setStatus({ ok: true, text: `${RESULT_TEXT[r.result]}: ${src.name} → ${to.name}, ${formatMinutes(minutes)}, ${portalName(size).toLowerCase()}${bonusNote}` });
       setFrom(src);
       return true;
     } catch (e) {

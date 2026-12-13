@@ -1,4 +1,4 @@
-import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, MemberStats, NewConnection, ZoneNote } from '../shared/types';
+import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, MemberStats, NewConnection, RewardsStatus, ZoneNote } from '../shared/types';
 
 export const MAP_ID = 'main';
 
@@ -37,10 +37,13 @@ export const api = {
   map: () => call<{ id: string; name: string; home: string | null }>('GET', `/api/maps/${MAP_ID}`),
   list: () => call<Connection[]>('GET', `/api/maps/${MAP_ID}/connections`),
   add: (c: NewConnection) =>
-    call<{ conn: Connection; result: 'added' | 'unchanged' | 'corrected' }>('POST', `/api/maps/${MAP_ID}/connections`, c),
+    call<{ conn: Connection; result: 'added' | 'unchanged' | 'corrected'; silverEarned?: number; royalBonus?: boolean }>('POST', `/api/maps/${MAP_ID}/connections`, c),
   remove: (id: number, reason: DeleteReason) => call('DELETE', `/api/maps/${MAP_ID}/connections/${id}?reason=${reason}`),
   routeUsed: (ids: number[]) => call('POST', `/api/maps/${MAP_ID}/route-used`, { ids }),
   stats: (days: number) => call<MemberStats[]>('GET', `/api/maps/${MAP_ID}/stats?days=${days}`),
+  rewards: () => call<RewardsStatus>('GET', `/api/maps/${MAP_ID}/rewards`),
+  payout: (userId: string, amount?: number) =>
+    call<{ ok: true; paid: number; balance: number }>('POST', `/api/maps/${MAP_ID}/payouts`, { userId, ...(amount !== undefined ? { amount } : {}) }),
   flags: () => call<FlagReview[]>('GET', `/api/maps/${MAP_ID}/flags`),
   reviewFlag: (id: number, decision: 'approve' | 'dismiss') =>
     call<{ ok: true }>('POST', `/api/maps/${MAP_ID}/flags/${id}`, { decision }),

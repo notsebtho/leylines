@@ -1,7 +1,17 @@
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
-import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection, ZoneNote } from '../shared/types';
+import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection, RewardsStatus, ZoneNote } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
+import { DEFAULT_HOME_ID } from '../shared/reachability';
+import { isRoyalWorldZone, zoneById } from '../shared/zones';
+
+export const CONNECTION_SILVER = 10_000;
+export const DAILY_CONNECTION_CAP = 250_000;
+export const ROYAL_DAILY_BONUS = 500_000;
+
+export function utcDay(ms = Date.now()): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
 
 export interface UserRecord {
   id: string;
@@ -100,6 +110,20 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       deleted_at integer
     );
     create index if not exists zone_notes_map_zone on zone_notes(map_id, deleted_at, zone_id, created_at);
+    create table if not exists silver_ledger (
+      id integer primary key,
+      map_id text not null references maps(id),
+      user_id text not null,
+      kind text not null check (kind in ('connection', 'royal_daily', 'payout')),
+      amount integer not null,
+      connection_id integer,
+      day_utc text not null,
+      note text,
+      created_at integer not null,
+      revoked_at integer
+    );
+    create index if not exists silver_ledger_map_user on silver_ledger(map_id, user_id, revoked_at);
+    create index if not exists silver_ledger_map_day on silver_ledger(map_id, kind, day_utc, revoked_at);
   `);
   // added after the first version: guild home (a Roads hideout zone, usually)
   if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'home_zone')) {
@@ -371,9 +395,15 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     /**
      * Add a connection, or fix it if the same pair is already mapped with a different timer (> ~1 min) or size.
      * Re-entering an unchanged portal does not earn stats credit.
+     * Newly added connections connected to the map's HO earn 10,000 silver (up to 250k/UTC day per user).
+     * The first person each UTC day to connect HO to any Royal Continent zone earns a separate 500k bonus.
      */
-    upsert(mapId: string, user: string, c: NewConnection): { conn: Connection; result: 'added' | 'unchanged' | 'corrected' } {
-      const now = Date.now();
+    upsert(
+      mapId: string,
+      user: string,
+      c: NewConnection,
+      now = Date.now(),
+    ): { conn: Connection; result: 'added' | 'unchanged' | 'corrected'; silverEarned: number; royalBonus: boolean } {
       const expiresAt = now + (c.minutesLeft - (c.seenMinutesAgo ?? 0)) * 60_000;
       const existing = db
         .prepare(
@@ -386,17 +416,114 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
           const info = db
             .prepare(`insert into connections (map_id,from_zone,to_zone,size,expires_at,created_by,created_at,updated_at) values (?,?,?,?,?,?,?,?)`)
             .run(mapId, c.from, c.to, c.size, expiresAt, user, now, now);
-          log(mapId, user, 'add', Number(info.lastInsertRowid));
-          return { conn: row(db.prepare(`${selectConn} where c.id=?`).get(info.lastInsertRowid)), result: 'added' as const };
+          const connId = Number(info.lastInsertRowid);
+          log(mapId, user, 'add', connId);
+
+          let silverEarned = 0;
+          let royalBonus = false;
+          if (user !== 'api') {
+            const hoZoneId = (db.prepare(`select home_zone from maps where id=?`).get(mapId) as any)?.home_zone || DEFAULT_HOME_ID;
+            const liveRows = db
+              .prepare(`select id, from_zone, to_zone, created_by from connections where map_id=? and deleted_at is null and size in (7, 20) and expires_at>? order by id asc`)
+              .all(mapId, now) as { id: number; from_zone: string; to_zone: string; created_by: string }[];
+
+            const adj = new Map<string, string[]>();
+            for (const r of liveRows) {
+              (adj.get(r.from_zone) ?? adj.set(r.from_zone, []).get(r.from_zone)!).push(r.to_zone);
+              (adj.get(r.to_zone) ?? adj.set(r.to_zone, []).get(r.to_zone)!).push(r.from_zone);
+            }
+            const reachable = new Set<string>();
+            if (adj.has(hoZoneId)) {
+              reachable.add(hoZoneId);
+              const q = [hoZoneId];
+              for (let i = 0; i < q.length; i++) {
+                for (const nxt of adj.get(q[i]) ?? []) {
+                  if (!reachable.has(nxt)) {
+                    reachable.add(nxt);
+                    q.push(nxt);
+                  }
+                }
+              }
+            }
+
+            if (reachable.size > 0) {
+              const day = utcDay(now);
+              const hasRewardForConn = db.prepare(
+                `select 1 from silver_ledger where map_id=? and kind='connection' and connection_id=? and revoked_at is null limit 1`,
+              );
+              // Prevent delete-and-readd farming for the same live pair before the prior portal would have expired
+              const hasLivePairReward = db.prepare(
+                `select 1 from silver_ledger s
+                 join connections prev on prev.id = s.connection_id
+                 where s.map_id=? and s.kind='connection' and s.revoked_at is null
+                   and prev.expires_at > ?
+                   and ((prev.from_zone=? and prev.to_zone=?) or (prev.from_zone=? and prev.to_zone=?))
+                 limit 1`,
+              );
+              const earnedTodayStmt = db.prepare(
+                `select coalesce(sum(amount), 0) total from silver_ledger
+                 where map_id=? and user_id=? and kind='connection' and day_utc=? and revoked_at is null`,
+              );
+              const insertLedger = db.prepare(
+                `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?)`,
+              );
+
+              for (const lr of liveRows) {
+                if (lr.created_by === 'api') continue;
+                if (!reachable.has(lr.from_zone) || !reachable.has(lr.to_zone)) continue;
+                if (hasRewardForConn.get(mapId, lr.id)) continue;
+                if (hasLivePairReward.get(mapId, now, lr.from_zone, lr.to_zone, lr.to_zone, lr.from_zone)) continue;
+                const earnedToday = (earnedTodayStmt.get(mapId, lr.created_by, day) as any).total as number;
+                const award = Math.min(CONNECTION_SILVER, Math.max(0, DAILY_CONNECTION_CAP - earnedToday));
+                if (award > 0) {
+                  insertLedger.run(mapId, lr.created_by, 'connection', award, lr.id, day, null, now);
+                  if (lr.created_by === user) silverEarned += award;
+                }
+              }
+
+              // Daily 500k Royal bonus (separate from 250k/day cap): first person each UTC day to link HO to a Royal zone
+              let royalZoneId: string | null = null;
+              if (reachable.has(c.from) && isRoyalWorldZone(c.from)) royalZoneId = c.from;
+              else if (reachable.has(c.to) && isRoyalWorldZone(c.to)) royalZoneId = c.to;
+              else {
+                for (const nid of reachable) {
+                  if (isRoyalWorldZone(nid)) { royalZoneId = nid; break; }
+                }
+              }
+              if (royalZoneId) {
+                const alreadyClaimed = db
+                  .prepare(`select 1 from silver_ledger where map_id=? and kind='royal_daily' and day_utc=? and revoked_at is null limit 1`)
+                  .get(mapId, day);
+                if (!alreadyClaimed) {
+                  const royalName = zoneById.get(royalZoneId)?.name ?? royalZoneId;
+                  insertLedger.run(mapId, user, 'royal_daily', ROYAL_DAILY_BONUS, connId, day, royalName, now);
+                  silverEarned += ROYAL_DAILY_BONUS;
+                  royalBonus = true;
+                }
+              }
+            }
+          }
+
+          return {
+            conn: row(db.prepare(`${selectConn} where c.id=?`).get(connId)),
+            result: 'added' as const,
+            silverEarned,
+            royalBonus,
+          };
         }
         const drift = Math.abs(existing.expires_at - expiresAt);
         const sizeChanged = existing.size !== c.size;
         if (drift < 2 * 60_000 && !sizeChanged) {
-          return { conn: row(existing), result: 'unchanged' as const };
+          return { conn: row(existing), result: 'unchanged' as const, silverEarned: 0, royalBonus: false };
         }
         db.prepare(`update connections set expires_at=?, size=?, updated_at=? where id=?`).run(expiresAt, c.size, now, existing.id);
         log(mapId, user, 'correct', existing.id, existing.created_by);
-        return { conn: row(db.prepare(`${selectConn} where c.id=?`).get(existing.id)), result: 'corrected' as const };
+        return {
+          conn: row(db.prepare(`${selectConn} where c.id=?`).get(existing.id)),
+          result: 'corrected' as const,
+          silverEarned: 0,
+          royalBonus: false,
+        };
       })();
     },
 
@@ -417,6 +544,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
             ? { status: 'approved', reviewedBy: user, reviewedAt: now }
             : { status: 'pending' },
         );
+        if (opts?.isAdmin) {
+          db.prepare(`update silver_ledger set revoked_at=? where map_id=? and connection_id=? and revoked_at is null`).run(now, mapId, id);
+        }
       } else {
         log(mapId, user, 'delete', id, c.created_by, reason);
       }
@@ -454,14 +584,18 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
     reviewFlag(mapId: string, eventId: number, adminId: string, decision: 'approve' | 'dismiss'): boolean {
       const status = decision === 'approve' ? 'approved' : 'dismissed';
-      const info = db
-        .prepare(
-          `update events
-           set review_status=?, reviewed_by=?, reviewed_at=?
-           where id=? and map_id=? and kind='flag' and review_status='pending'`,
-        )
-        .run(status, adminId, Date.now(), eventId, mapId);
-      return info.changes > 0;
+      const now = Date.now();
+      return db.transaction(() => {
+        const ev = db
+          .prepare(`select id, connection_id from events where id=? and map_id=? and kind='flag' and review_status='pending'`)
+          .get(eventId, mapId) as any;
+        if (!ev) return false;
+        db.prepare(`update events set review_status=?, reviewed_by=?, reviewed_at=? where id=?`).run(status, adminId, now, eventId);
+        if (decision === 'approve' && ev.connection_id) {
+          db.prepare(`update silver_ledger set revoked_at=? where map_id=? and connection_id=? and revoked_at is null`).run(now, mapId, ev.connection_id);
+        }
+        return true;
+      })();
     },
 
     listNotes(mapId: string, zoneId?: string): ZoneNote[] {
@@ -503,8 +637,63 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       }
     },
 
+    rewardsStatus(mapId: string, userId: string, now = Date.now()): RewardsStatus {
+      const day = utcDay(now);
+      const hoZoneId = (db.prepare(`select home_zone from maps where id=?`).get(mapId) as any)?.home_zone || DEFAULT_HOME_ID;
+      const myBalance = Math.max(
+        0,
+        (db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`).get(mapId, userId) as any)
+          .bal as number,
+      );
+      const myTodayConnectionSilver = (
+        db
+          .prepare(
+            `select coalesce(sum(amount), 0) total from silver_ledger
+             where map_id=? and user_id=? and kind='connection' and day_utc=? and revoked_at is null`,
+          )
+          .get(mapId, userId, day) as any
+      ).total as number;
+      const royal = db
+        .prepare(
+          `select s.user_id, coalesce(u.discord_name, s.user_id) user_name, s.note, s.created_at
+           from silver_ledger s
+           left join users u on u.id = s.user_id
+           where s.map_id=? and s.kind='royal_daily' and s.day_utc=? and s.revoked_at is null
+           order by s.id asc limit 1`,
+        )
+        .get(mapId, day) as any;
+      return {
+        dayUtc: day,
+        hoZoneId,
+        connectionReward: CONNECTION_SILVER,
+        dailyCap: DAILY_CONNECTION_CAP,
+        royalBonus: ROYAL_DAILY_BONUS,
+        myBalance,
+        myTodayConnectionSilver,
+        royalClaimedBy: royal
+          ? { userId: royal.user_id, user: royal.user_name, zoneName: royal.note ?? null, at: royal.created_at }
+          : null,
+      };
+    },
+
+    recordPayout(mapId: string, userId: string, adminId: string, amount?: number, now = Date.now()): { paid: number; balance: number } {
+      return db.transaction(() => {
+        const curBal = Math.max(
+          0,
+          (db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`).get(mapId, userId) as any)
+            .bal as number,
+        );
+        const toPay = amount === undefined ? curBal : Math.min(curBal, Math.max(0, Math.round(amount)));
+        if (toPay <= 0) return { paid: 0, balance: curBal };
+        db.prepare(
+          `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?)`,
+        ).run(mapId, userId, 'payout', -toPay, null, utcDay(now), `Paid by ${adminId}`, now);
+        return { paid: toPay, balance: curBal - toPay };
+      })();
+    },
+
     stats(mapId: string, sinceMs: number): MemberStats[] {
-      const rows = db
+      const eventRows = db
         .prepare(
           `select u.user user_id,
              coalesce(usr.discord_name, u.user) user,
@@ -516,17 +705,65 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
                  union select distinct credited_to from events where map_id=@m and at>=@s and credited_to is not null) u
            left join users usr on usr.id = u.user
            join events e on e.map_id=@m and e.at>=@s
+           where u.user <> 'api'
            group by u.user`,
         )
         .all({ m: mapId, s: sinceMs }) as any[];
-      return rows
-        .map((r) => ({
-          userId: r.user_id, user: r.user, added: r.added, corrected: r.corrected,
-          usedInRoutes: r.used, flaggedWrong: r.flagged,
+
+      const silverRows = db
+        .prepare(
+          `select s.user_id,
+             coalesce(usr.discord_name, s.user_id) user,
+             coalesce(sum(s.amount), 0) balance,
+             coalesce(sum(case when s.created_at>=@s and s.kind in ('connection','royal_daily') then s.amount else 0 end), 0) earned,
+             sum(case when s.created_at>=@s and s.kind='royal_daily' then 1 else 0 end) royals
+           from silver_ledger s
+           left join users usr on usr.id = s.user_id
+           where s.map_id=@m and s.revoked_at is null and s.user_id <> 'api'
+           group by s.user_id`,
+        )
+        .all({ m: mapId, s: sinceMs }) as any[];
+
+      const byUser = new Map<string, MemberStats>();
+      for (const r of eventRows) {
+        byUser.set(r.user_id, {
+          userId: r.user_id,
+          user: r.user,
+          added: r.added,
+          corrected: r.corrected,
+          usedInRoutes: r.used,
+          flaggedWrong: r.flagged,
           accuracy: r.added ? Math.max(0, 1 - r.flagged / r.added) : 1,
-        }))
-        .filter((s) => s.added + s.corrected + s.usedInRoutes > 0)
-        .sort((a, b) => b.added + b.corrected - (a.added + a.corrected));
+          silverBalance: 0,
+          silverEarned: 0,
+          royalBonuses: 0,
+        });
+      }
+      for (const s of silverRows) {
+        const balance = Math.max(0, s.balance as number);
+        const existing = byUser.get(s.user_id);
+        if (existing) {
+          existing.silverBalance = balance;
+          existing.silverEarned = s.earned;
+          existing.royalBonuses = s.royals;
+        } else if (balance > 0 || s.earned > 0) {
+          byUser.set(s.user_id, {
+            userId: s.user_id,
+            user: s.user,
+            added: 0,
+            corrected: 0,
+            usedInRoutes: 0,
+            flaggedWrong: 0,
+            accuracy: 1,
+            silverBalance: balance,
+            silverEarned: s.earned,
+            royalBonuses: s.royals,
+          });
+        }
+      }
+      return [...byUser.values()]
+        .filter((s) => s.added + s.corrected + s.usedInRoutes > 0 || s.silverBalance > 0 || s.silverEarned > 0)
+        .sort((a, b) => (b.added + b.corrected) - (a.added + a.corrected) || b.silverBalance - a.silverBalance);
     },
   };
 }

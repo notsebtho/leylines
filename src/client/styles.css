@@ -101,6 +101,32 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .flag-conn { font-size: 13.5px; }
 .flag-acts { display: flex; gap: 6px; margin-top: 2px; }
 .flag-acts button.warn { color: var(--warn); border-color: #c4685a88; }
+.rewards-card {
+  margin-bottom: 16px; padding: 11px 12px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 9px;
+}
+.rewards-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.rewards-bal { font-size: 20px; font-weight: 700; color: #e2c066; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.rewards-bal span { font-size: 12px; font-weight: 500; color: var(--muted); }
+.utc-pill {
+  font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 4px; padding: 2px 6px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.rewards-prog { display: flex; flex-direction: column; gap: 4px; }
+.rewards-prog-head { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rewards-prog-head b { color: var(--text); font-weight: 600; }
+.rewards-bar { height: 6px; background: #232730; border-radius: 999px; overflow: hidden; }
+.rewards-bar > div { height: 100%; background: linear-gradient(90deg, #b8943f, #e2c066); border-radius: 999px; transition: width 200ms ease-out; }
+.rewards-royal { padding: 6px 8px; border-radius: 6px; line-height: 1.35; }
+.rewards-royal.open { background: #292214; border: 1px solid #d1a94a66; color: #edd48c; }
+.rewards-royal.claimed { background: #171a22; border: 1px solid var(--line); color: var(--muted); }
+.rewards-royal strong { color: var(--text); }
+.stats-table { font-size: 13px; }
+.stats-table th, .stats-table td { padding: 6px 3px; font-variant-numeric: tabular-nums; }
+.stats-user { max-width: 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.silver-cell { white-space: nowrap; }
+.silver-amt { color: #e2c066; font-weight: 600; }
+.pay-btn { margin-left: 4px; padding: 1px 5px; min-height: 22px; font-size: 11px; }
 
 /* Two-panel map workspace */
 .workspace { position: relative; display: grid; height: 100%; overflow: hidden; background: var(--bg); }

@@ -246,6 +246,25 @@ app.get<{ Params: { map: string }; Querystring: { days?: string } }>('/api/maps/
   return db.stats(req.params.map, Date.now() - days * 86_400_000);
 });
 
+app.get<{ Params: { map: string } }>('/api/maps/:map/rewards', async (req, reply) => {
+  const user = await auth.requireMapAccess(req, reply, req.params.map, 'view');
+  if (!user) return;
+  return db.rewardsStatus(req.params.map, user.id);
+});
+
+app.post<{ Params: { map: string }; Body: { userId?: string; amount?: number } }>('/api/maps/:map/payouts', async (req, reply) => {
+  const admin = await auth.requireMapAccess(req, reply, req.params.map, 'admin');
+  if (!admin) return;
+  const userId = String(req.body?.userId ?? '').trim();
+  if (!userId) return reply.code(400).send({ error: 'userId is required' });
+  const amount = req.body?.amount !== undefined ? Number(req.body.amount) : undefined;
+  if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) {
+    return reply.code(400).send({ error: 'amount must be a positive number' });
+  }
+  const res = db.recordPayout(req.params.map, userId, admin.id, amount);
+  return { ok: true, ...res };
+});
+
 app.get<{ Params: { map: string } }>('/api/maps/:map/stream', async (req, reply) => {
   if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
   reply.hijack();
