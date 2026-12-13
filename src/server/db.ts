@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
-import type { AccessLevel, Connection, DeleteReason, EventKind, MemberStats, NewConnection } from '../shared/types';
+import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, MemberStats, NewConnection } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
 
 export interface UserRecord {
@@ -9,6 +9,7 @@ export interface UserRecord {
   discordName: string;
   portalBind: string | null;
   homeZone: string | null;
+  flatView: boolean;
   displayName: string;
   avatar: string | null;
   guilds: string[];
@@ -112,6 +113,21 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   if (!userCols.some((c) => c.name === 'roles_checked_at')) {
     db.exec(`alter table users add column roles_checked_at integer`);
   }
+  if (!userCols.some((c) => c.name === 'flat_view')) {
+    db.exec(`alter table users add column flat_view integer not null default 0`);
+  }
+  const eventCols = db.prepare(`pragma table_info(events)`).all() as any[];
+  if (!eventCols.some((c) => c.name === 'review_status')) {
+    db.exec(`alter table events add column review_status text`);
+    // Preserve any historical pre-migration flags as already approved
+    db.exec(`update events set review_status='approved' where kind='flag' and review_status is null`);
+  }
+  if (!eventCols.some((c) => c.name === 'reviewed_by')) {
+    db.exec(`alter table events add column reviewed_by text`);
+  }
+  if (!eventCols.some((c) => c.name === 'reviewed_at')) {
+    db.exec(`alter table events add column reviewed_at integer`);
+  }
   db.prepare(`insert or ignore into maps (id,name,owner,created_at) values ('main','Main map','system',?)`).run(Date.now());
 
   const row = (r: any): Connection => ({
@@ -128,6 +144,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       discordName,
       portalBind,
       homeZone,
+      flatView: Boolean(r.flat_view),
       displayName: discordName || r.username,
       avatar: (r.avatar as string | null) ?? null,
       guilds: JSON.parse(r.guilds_json || '[]'),
@@ -143,10 +160,29 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   const selectConn = `select c.*, coalesce(u.discord_name, c.created_by) created_by_name
                       from connections c left join users u on u.id = c.created_by`;
   const logEvent = db.prepare(
-    `insert into events (map_id,user,kind,connection_id,credited_to,reason,at) values (?,?,?,?,?,?,?)`,
+    `insert into events (map_id,user,kind,connection_id,credited_to,reason,at,review_status,reviewed_by,reviewed_at) values (?,?,?,?,?,?,?,?,?,?)`,
   );
-  const log = (mapId: string, user: string, kind: EventKind | 'route', connId: number | null, credited: string | null = null, reason: string | null = null) =>
-    logEvent.run(mapId, user, kind, connId, credited, reason, Date.now());
+  const log = (
+    mapId: string,
+    user: string,
+    kind: EventKind | 'route',
+    connId: number | null,
+    credited: string | null = null,
+    reason: string | null = null,
+    review?: { status: 'pending' | 'approved' | 'dismissed'; reviewedBy?: string | null; reviewedAt?: number | null },
+  ) =>
+    logEvent.run(
+      mapId,
+      user,
+      kind,
+      connId,
+      credited,
+      reason,
+      Date.now(),
+      review?.status ?? null,
+      review?.reviewedBy ?? null,
+      review?.reviewedAt ?? null,
+    );
 
   return {
     upsertUser(u: {
@@ -252,6 +288,10 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       db.prepare(`update users set home_zone=?, updated_at=? where id=?`).run(homeZone, Date.now(), id);
       return this.getUser(id);
     },
+    setUserFlatView(id: string, flatView: boolean): UserRecord | null {
+      db.prepare(`update users set flat_view=?, updated_at=? where id=?`).run(flatView ? 1 : 0, Date.now(), id);
+      return this.getUser(id);
+    },
     createSession(userId: string, ttlMs = 30 * 86_400_000): string {
       const now = Date.now();
       db.prepare(`delete from sessions where expires_at<=?`).run(now);
@@ -331,12 +371,68 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       })();
     },
 
-    remove(mapId: string, user: string, id: number, reason: DeleteReason) {
+    remove(mapId: string, user: string, id: number, reason: DeleteReason, opts?: { isAdmin?: boolean }) {
       const c = db.prepare(`select * from connections where id=? and map_id=? and deleted_at is null`).get(id, mapId) as any;
       if (!c) return false;
-      db.prepare(`update connections set deleted_at=? where id=?`).run(Date.now(), id);
-      log(mapId, user, reason === 'wrong' ? 'flag' : 'delete', id, c.created_by, reason);
+      const now = Date.now();
+      db.prepare(`update connections set deleted_at=? where id=?`).run(now, id);
+      if (reason === 'wrong' && c.created_by !== user) {
+        log(
+          mapId,
+          user,
+          'flag',
+          id,
+          c.created_by,
+          reason,
+          opts?.isAdmin
+            ? { status: 'approved', reviewedBy: user, reviewedAt: now }
+            : { status: 'pending' },
+        );
+      } else {
+        log(mapId, user, 'delete', id, c.created_by, reason);
+      }
       return true;
+    },
+
+    pendingFlags(mapId: string): FlagReview[] {
+      const rows = db
+        .prepare(
+          `select e.id, e.connection_id, e.at,
+                  e.user flagger_id, coalesce(uf.discord_name, e.user) flagger_name,
+                  e.credited_to creator_id, coalesce(uc.discord_name, e.credited_to) creator_name,
+                  c.from_zone, c.to_zone, c.size
+           from events e
+           left join connections c on c.id = e.connection_id
+           left join users uf on uf.id = e.user
+           left join users uc on uc.id = e.credited_to
+           where e.map_id=? and e.kind='flag' and e.review_status='pending'
+           order by e.at desc`,
+        )
+        .all(mapId) as any[];
+      return rows.map((r) => ({
+        id: r.id,
+        connectionId: r.connection_id ?? null,
+        from: r.from_zone ?? null,
+        to: r.to_zone ?? null,
+        size: (r.size as PortalSize | null) ?? null,
+        flaggedBy: r.flagger_name,
+        flaggedById: r.flagger_id,
+        createdBy: r.creator_name,
+        createdById: r.creator_id,
+        flaggedAt: r.at,
+      }));
+    },
+
+    reviewFlag(mapId: string, eventId: number, adminId: string, decision: 'approve' | 'dismiss'): boolean {
+      const status = decision === 'approve' ? 'approved' : 'dismissed';
+      const info = db
+        .prepare(
+          `update events
+           set review_status=?, reviewed_by=?, reviewed_at=?
+           where id=? and map_id=? and kind='flag' and review_status='pending'`,
+        )
+        .run(status, adminId, Date.now(), eventId, mapId);
+      return info.changes > 0;
     },
 
     /** Credit the people whose portals a member actually routed through. */
@@ -356,7 +452,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
              sum(case when e.kind='add' and e.user=u.user then 1 else 0 end) added,
              sum(case when e.kind='correct' and e.user=u.user then 1 else 0 end) corrected,
              sum(case when e.kind='route' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) used,
-             sum(case when e.kind='flag' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) flagged
+             sum(case when e.kind='flag' and e.review_status='approved' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) flagged
            from (select distinct user from events where map_id=@m and at>=@s
                  union select distinct credited_to from events where map_id=@m and at>=@s and credited_to is not null) u
            left join users usr on usr.id = u.user

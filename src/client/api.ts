@@ -1,4 +1,4 @@
-import type { AuthStatus, AuthUser, Connection, DeleteReason, MemberStats, NewConnection } from '../shared/types';
+import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, MemberStats, NewConnection } from '../shared/types';
 
 export const MAP_ID = 'main';
 
@@ -29,7 +29,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 export const api = {
   me: (opts?: { refresh?: boolean }) =>
     call<AuthStatus>('GET', `/api/auth/me?map=${MAP_ID}${opts?.refresh ? '&refresh=1' : ''}`),
-  updateMe: (patch: { portalBind?: string | null; homeZone?: string | null }) =>
+  updateMe: (patch: { portalBind?: string | null; homeZone?: string | null; flatView?: boolean }) =>
     call<{ user: AuthUser }>('PUT', `/api/auth/me?map=${MAP_ID}`, patch),
   logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
   map: () => call<{ id: string; name: string; home: string | null }>('GET', `/api/maps/${MAP_ID}`),
@@ -39,6 +39,9 @@ export const api = {
   remove: (id: number, reason: DeleteReason) => call('DELETE', `/api/maps/${MAP_ID}/connections/${id}?reason=${reason}`),
   routeUsed: (ids: number[]) => call('POST', `/api/maps/${MAP_ID}/route-used`, { ids }),
   stats: (days: number) => call<MemberStats[]>('GET', `/api/maps/${MAP_ID}/stats?days=${days}`),
+  flags: () => call<FlagReview[]>('GET', `/api/maps/${MAP_ID}/flags`),
+  reviewFlag: (id: number, decision: 'approve' | 'dismiss') =>
+    call<{ ok: true }>('POST', `/api/maps/${MAP_ID}/flags/${id}`, { decision }),
   stream: (on: (msg: StreamMsg) => void) => {
     const es = new EventSource(`/api/maps/${MAP_ID}/stream`);
     es.onmessage = (e) => on(JSON.parse(e.data));

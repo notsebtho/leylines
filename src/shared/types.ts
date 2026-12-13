@@ -21,6 +21,7 @@ export interface AuthUser {
   discordName: string;
   portalBind: string | null;
   homeZone: string | null;
+  flatView: boolean;
   displayName: string;
   avatarUrl: string | null;
   access: AccessLevel;
@@ -40,8 +41,21 @@ export interface MemberStats {
   corrected: number;
   usedInRoutes: number;
   flaggedWrong: number;
-  /** Share of this member's entries not later flagged wrong, 0–1. */
+  /** Share of this member's entries not later confirmed wrong by an admin, 0–1. */
   accuracy: number;
+}
+
+export interface FlagReview {
+  id: number;
+  connectionId: number | null;
+  from: string | null;
+  to: string | null;
+  size: PortalSize | null;
+  flaggedBy: string;
+  flaggedById: string;
+  createdBy: string;
+  createdById: string;
+  flaggedAt: number;
 }
 
 export interface NewConnection {

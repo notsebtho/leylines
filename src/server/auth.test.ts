@@ -8,6 +8,7 @@ const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
   discordName: 'AliceNick',
   portalBind: null,
   homeZone: null,
+  flatView: false,
   displayName: 'AliceNick',
   avatar: null,
   guilds: ['g1'],
@@ -244,11 +245,12 @@ describe('db users, sessions, and Discord display names', () => {
     expect(db.live('main')[0].createdBy).toBe('SebDiscord');
     expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebDiscord', added: 1 });
 
-    // Setting portalBind and homeZone updates user and persists across Discord refreshes
+    // Setting portalBind, homeZone, and flatView updates user and persists across Discord refreshes
     expect(db.setUserPortalBind(u1.id, '4301')?.portalBind).toBe('4301');
     expect(db.setUserHome(u1.id, 'TNL-193')?.homeZone).toBe('TNL-193');
+    expect(db.setUserFlatView(u1.id, true)?.flatView).toBe(true);
 
-    // Re-logging in via Discord preserves portalBind and homeZone while refreshing Discord nick/roles
+    // Re-logging in via Discord preserves portalBind, homeZone, and flatView while refreshing Discord nick/roles
     const refreshed = db.upsertUser({
       id: '12345',
       username: 'seb',
@@ -260,6 +262,7 @@ describe('db users, sessions, and Discord display names', () => {
     });
     expect(refreshed.portalBind).toBe('4301');
     expect(refreshed.homeZone).toBe('TNL-193');
+    expect(refreshed.flatView).toBe(true);
     expect(refreshed.displayName).toBe('SebNewNick');
     expect(refreshed.roles).toEqual(['r1', 'r2']);
     expect(db.live('main')[0].createdBy).toBe('SebNewNick');
@@ -268,5 +271,52 @@ describe('db users, sessions, and Discord display names', () => {
     // Logout revokes session
     db.deleteSession(token);
     expect(db.getSessionUser(token)).toBeNull();
+  });
+});
+
+describe('wrong-entry flag admin review', () => {
+  it('holds non-admin wrong flags for admin review without lowering accuracy until confirmed', () => {
+    const db = openDb(':memory:');
+    db.upsertUser({ id: 'mapper', username: 'mapper', discordName: 'Mapper', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
+    db.upsertUser({ id: 'troll', username: 'troll', discordName: 'Troll', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
+    db.upsertUser({ id: 'admin', username: 'admin', discordName: 'Admin', avatar: null, guilds: ['g1'], roles: [], guildOwner: true });
+
+    const c1 = db.upsert('main', 'mapper', { from: 'TNL-001', to: 'TNL-002', size: 7, minutesLeft: 120 }).conn;
+    const c2 = db.upsert('main', 'mapper', { from: 'TNL-002', to: 'TNL-003', size: 20, minutesLeft: 120 }).conn;
+    const c3 = db.upsert('main', 'mapper', { from: 'TNL-003', to: 'TNL-004', size: 7, minutesLeft: 120 }).conn;
+    const c4 = db.upsert('main', 'mapper', { from: 'TNL-004', to: 'TNL-005', size: 7, minutesLeft: 120 }).conn;
+
+    // Non-admin flags c1 and c2 as wrong: both leave live map immediately, queued for review, accuracy stays 100%
+    expect(db.remove('main', 'troll', c1.id, 'wrong', { isAdmin: false })).toBe(true);
+    expect(db.remove('main', 'troll', c2.id, 'wrong', { isAdmin: false })).toBe(true);
+    expect(db.live('main').map((c) => c.id)).toEqual([c3.id, c4.id]);
+
+    const pending = db.pendingFlags('main');
+    expect(pending).toHaveLength(2);
+    expect(pending[0]).toMatchObject({ flaggedBy: 'Troll', createdBy: 'Mapper' });
+    expect(db.stats('main', 0).find((s) => s.userId === 'mapper')).toMatchObject({ added: 4, flaggedWrong: 0, accuracy: 1 });
+
+    // Admin dismisses first flag -> accuracy still 100%
+    const flagC1 = pending.find((f) => f.connectionId === c1.id)!;
+    const flagC2 = pending.find((f) => f.connectionId === c2.id)!;
+    expect(db.reviewFlag('main', flagC1.id, 'admin', 'dismiss')).toBe(true);
+    expect(db.reviewFlag('main', flagC1.id, 'admin', 'approve')).toBe(false); // cannot double-review
+    expect(db.pendingFlags('main')).toHaveLength(1);
+    expect(db.stats('main', 0).find((s) => s.userId === 'mapper')).toMatchObject({ flaggedWrong: 0, accuracy: 1 });
+
+    // Admin confirms second flag -> accuracy drops to 3/4 (75%)
+    expect(db.reviewFlag('main', flagC2.id, 'admin', 'approve')).toBe(true);
+    expect(db.pendingFlags('main')).toHaveLength(0);
+    expect(db.stats('main', 0).find((s) => s.userId === 'mapper')).toMatchObject({ flaggedWrong: 1, accuracy: 0.75 });
+
+    // Admin directly flagging c3 as wrong auto-approves immediately (2/4 = 50%), no pending item
+    expect(db.remove('main', 'admin', c3.id, 'wrong', { isAdmin: true })).toBe(true);
+    expect(db.pendingFlags('main')).toHaveLength(0);
+    expect(db.stats('main', 0).find((s) => s.userId === 'mapper')).toMatchObject({ flaggedWrong: 2, accuracy: 0.5 });
+
+    // Mapper flagging their own entry c4 removes it without creating a pending review or changing accuracy
+    expect(db.remove('main', 'mapper', c4.id, 'wrong', { isAdmin: false })).toBe(true);
+    expect(db.pendingFlags('main')).toHaveLength(0);
+    expect(db.stats('main', 0).find((s) => s.userId === 'mapper')).toMatchObject({ flaggedWrong: 2, accuracy: 0.5 });
   });
 });

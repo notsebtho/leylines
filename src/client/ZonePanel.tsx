@@ -189,8 +189,7 @@ function ZoneKey({ items }: { items: KeyItem[] }) {
 /** Where zone pictures come from, keyed by game zone id (e.g. TNL-183). Defaults to bundled copies in public/zones. */
 const IMAGE_BASE: string = (import.meta.env.VITE_ZONE_IMAGE_BASE ?? '/zones').replace(/\/$/, '');
 
-function ZonePicture({ id, d }: { id: string; d: Details }) {
-  const [flatView, setFlatView] = useState(false);
+function ZonePicture({ id, d, flatView, onToggleFlatView }: { id: string; d: Details; flatView: boolean; onToggleFlatView: () => void }) {
   const [failed, setFailed] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
@@ -293,12 +292,12 @@ function ZonePicture({ id, d }: { id: string; d: Details }) {
           </g>
         </svg>
 
-        {/* Top-right free corner: optional Flat view toggle (default OFF) */}
+        {/* Top-right free corner: optional Flat view toggle (persists per user, default OFF) */}
         <button
           type="button"
           className={`zone-view-toggle ${flatView ? 'on' : ''}`}
           aria-pressed={flatView}
-          onClick={() => setFlatView((v) => !v)}
+          onClick={onToggleFlatView}
           title={flatView ? 'Switch back to in-game diamond view' : 'Show top-down flat view'}
         >
           Flat view
@@ -337,12 +336,14 @@ interface Props {
   conns: Connection[];
   now: number;
   isHome: boolean;
+  flatView: boolean;
+  onToggleFlatView: () => void;
   onRouteTo: () => void;
   onSetHome: () => void;
   onPick: (z: Zone) => void;
 }
 
-export function ZonePanel({ zone, conns, now, isHome, onRouteTo, onSetHome, onPick }: Props) {
+export function ZonePanel({ zone, conns, now, isHome, flatView, onToggleFlatView, onRouteTo, onSetHome, onPick }: Props) {
   const [d, setD] = useState<Details | null>(null);
   useEffect(() => {
     setD(null);
@@ -375,7 +376,7 @@ export function ZonePanel({ zone, conns, now, isHome, onRouteTo, onSetHome, onPi
 
       {zone.kind === 'road' && (d ? (
         <>
-          <ZonePicture key={zone.id} id={zone.id} d={d} />
+          <ZonePicture key={zone.id} id={zone.id} d={d} flatView={flatView} onToggleFlatView={onToggleFlatView} />
           {d.resources.length > 0 && (
             <section><h3>Resources</h3>
               <ul className="kv">{d.resources.map((r) => <li key={r.name}><span>{r.name}</span><b>{r.tiers}</b></li>)}</ul>

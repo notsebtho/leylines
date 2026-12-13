@@ -91,6 +91,8 @@ export function App() {
     const saved = store.get('rm.home');
     return saved && zoneById.has(saved) ? saved : null;
   });
+  const [flatView, setFlatViewState] = useState<boolean>(() => store.get('rm.flatView') === '1');
+  const [pendingFlags, setPendingFlags] = useState(0);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<number | null>(null);
@@ -139,6 +141,11 @@ export function App() {
         setHome(hz);
         store.set('rm.home', hz ?? '');
       }
+      if (res.user.flatView !== undefined) {
+        const fv = Boolean(res.user.flatView);
+        setFlatViewState(fv);
+        store.set('rm.flatView', fv ? '1' : '0');
+      }
     }
     if (isInitial) {
       if (res.authMode === 'dev') setTab(getUser() ? 'add' : 'settings');
@@ -157,6 +164,7 @@ export function App() {
 
   const hasAccess = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && auth.user.access !== 'none'));
   const canEdit = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && (auth.user.access === 'edit' || auth.user.access === 'admin')));
+  const isAdmin = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && auth.user.access === 'admin'));
 
   // Auto-sync Discord role changes without requiring re-login:
   // - Waiting for role (access === 'none'): re-check on tab focus/visibility or via "Check again" (no polling timer)
@@ -197,12 +205,20 @@ export function App() {
   useEffect(() => {
     if (!hasAccess) return;
     api.list().then(setConns).catch(() => {});
+    if (isAdmin) {
+      api.flags().then((list) => setPendingFlags(list.length)).catch(() => {});
+    } else {
+      setPendingFlags(0);
+    }
     const stop = api.stream((m) => {
       setConns((cs) => (m.type === 'delete' ? cs.filter((c) => c.id !== m.id) : [...cs.filter((c) => c.id !== m.conn.id), m.conn]));
+      if (m.type === 'delete' && isAdmin) {
+        api.flags().then((list) => setPendingFlags(list.length)).catch(() => {});
+      }
     });
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => { stop(); clearInterval(t); };
-  }, [hasAccess]);
+  }, [hasAccess, isAdmin]);
 
   const logout = async () => {
     await api.logout().catch(() => {});
@@ -217,6 +233,16 @@ export function App() {
     store.set('rm.portalBind', next ?? '');
     if (auth?.authMode === 'discord' && auth.user) {
       api.updateMe({ portalBind: next })
+        .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
+        .catch((e) => alertLine(e));
+    }
+  };
+
+  const saveFlatView = (next: boolean) => {
+    setFlatViewState(next);
+    store.set('rm.flatView', next ? '1' : '0');
+    if (auth?.authMode === 'discord' && auth.user) {
+      api.updateMe({ flatView: next })
         .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
         .catch((e) => alertLine(e));
     }
@@ -342,7 +368,10 @@ export function App() {
           {tabs.map((t) => (
             <button key={t} className={t === activeTab ? 'on' : ''} onClick={() => setTab(t)} aria-current={t === activeTab ? 'page' : undefined}>
               <svg className="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ICON[t]} /></svg>
-              <span>{TAB_LABEL[t]}</span>
+              <span>
+                {TAB_LABEL[t]}
+                {t === 'stats' && isAdmin && pendingFlags > 0 && <span className="tab-badge" title={`${pendingFlags} wrong-entry flag(s) pending review`}>{pendingFlags}</span>}
+              </span>
             </button>
           ))}
         </nav>
@@ -368,7 +397,13 @@ export function App() {
                           <small>{formatMinutes((c.expiresAt - now) / 60_000)} · {portalName(c.size)} · {c.createdBy}</small>
                           <span className="acts">
                             <button className="ghost" title="Portal closed" onClick={() => api.remove(c.id, 'collapsed')}>Closed</button>
-                            <button className="ghost" title="This entry was never right" onClick={() => api.remove(c.id, 'wrong')}>Wrong</button>
+                            <button
+                              className="ghost"
+                              title={isAdmin ? 'Mark entry as wrong' : 'Flag as wrong (removes from map; admin reviews before affecting accuracy)'}
+                              onClick={() => api.remove(c.id, 'wrong')}
+                            >
+                              Wrong
+                            </button>
                           </span>
                         </li>
                       );
@@ -394,12 +429,14 @@ export function App() {
         {activeTab === 'zone' && selected && (
           <ZonePanel
             zone={selected} conns={live} now={now} isHome={selected.id === effectiveHome}
+            flatView={flatView}
+            onToggleFlatView={() => saveFlatView(!flatView)}
             onRouteTo={() => { setRouteTo((r) => ({ zone: selected, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
             onSetHome={() => saveHome(selected.id)}
             onPick={(z) => { selectNode(z); center(z.id); }}
           />
         )}
-        {activeTab === 'stats' && <Stats />}
+        {activeTab === 'stats' && <Stats isAdmin={isAdmin} onFlagsChange={setPendingFlags} />}
         {activeTab === 'settings' && (
           <div className="entry">
             {auth.authMode === 'discord' && auth.user ? (

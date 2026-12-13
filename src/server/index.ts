@@ -171,8 +171,31 @@ app.delete<{ Params: { map: string; id: string }; Querystring: { reason?: Delete
     const reason: DeleteReason = (['collapsed', 'wrong', 'mine'] as const).includes(req.query.reason as DeleteReason)
       ? (req.query.reason as DeleteReason)
       : 'collapsed';
-    if (!db.remove(req.params.map, user.id, Number(req.params.id), reason)) return reply.code(404).send({ error: 'Not found' });
+    if (!db.remove(req.params.map, user.id, Number(req.params.id), reason, { isAdmin: user.access === 'admin' })) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
     broadcast(req.params.map, { type: 'delete', id: Number(req.params.id) });
+    return { ok: true };
+  },
+);
+
+app.get<{ Params: { map: string } }>('/api/maps/:map/flags', async (req, reply) => {
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'admin'))) return;
+  return db.pendingFlags(req.params.map);
+});
+
+app.post<{ Params: { map: string; id: string }; Body: { decision?: 'approve' | 'dismiss' } }>(
+  '/api/maps/:map/flags/:id',
+  async (req, reply) => {
+    const user = await auth.requireMapAccess(req, reply, req.params.map, 'admin');
+    if (!user) return;
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'dismiss') {
+      return reply.code(400).send({ error: 'Decision must be "approve" or "dismiss"' });
+    }
+    if (!db.reviewFlag(req.params.map, Number(req.params.id), user.id, decision)) {
+      return reply.code(404).send({ error: 'Pending flag not found' });
+    }
     return { ok: true };
   },
 );
