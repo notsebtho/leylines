@@ -24,9 +24,9 @@ export interface UserRecord {
   showAllTimers: boolean;
   displayName: string;
   avatar: string | null;
+  /** Only ever DISCORD_GUILD_ID (when the user is a member) — the full server list is never fetched or stored. */
   guilds: string[];
   roles: string[];
-  guildOwner: boolean;
   accessToken: string | null;
   refreshToken: string | null;
   tokenExpiresAt: number | null;
@@ -195,6 +195,15 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   if (!eventCols.some((c) => c.name === 'reviewed_at')) {
     db.exec(`alter table events add column reviewed_at integer`);
   }
+  // v1: stop keeping every Discord server a user is in. Wipe the old lists and force a role re-check, which now
+  // only asks Discord about DISCORD_GUILD_ID.
+  if ((db.pragma('user_version', { simple: true }) as number) < 1) {
+    db.transaction(() => {
+      db.exec(`update users set guilds_json='[]', guild_owner=0, roles_checked_at=0`);
+      db.pragma('user_version = 1');
+    })();
+  }
+  db.exec(`create index if not exists events_route on events(map_id, user, kind, connection_id)`);
   db.prepare(`insert or ignore into maps (id,name,owner,created_at) values ('main','Main map','system',?)`).run(Date.now());
 
   const row = (r: any): Connection => ({
@@ -217,7 +226,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       avatar: (r.avatar as string | null) ?? null,
       guilds: JSON.parse(r.guilds_json || '[]'),
       roles: JSON.parse(r.roles_json || '[]'),
-      guildOwner: Boolean(r.guild_owner),
       accessToken: (r.access_token as string | null) ?? null,
       refreshToken: (r.refresh_token as string | null) ?? null,
       tokenExpiresAt: typeof r.token_expires_at === 'number' ? r.token_expires_at : null,
@@ -237,6 +245,12 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     createdById: r.created_by,
     createdAt: r.created_at,
   });
+  // A member's unpaid silver. Can be negative: if silver that was already paid out is later revoked
+  // (an approved "wrong" flag), the member owes it back and new rewards fill that first.
+  const balanceStmt = db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`);
+  const balanceOf = (mapId: string, userId: string): number => (balanceStmt.get(mapId, userId) as { bal: number }).bal;
+  const revokeSilverFor = db.prepare(`update silver_ledger set revoked_at=? where map_id=? and connection_id=? and revoked_at is null`);
+
   const logEvent = db.prepare(
     `insert into events (map_id,user,kind,connection_id,credited_to,reason,at,review_status,reviewed_by,reviewed_at) values (?,?,?,?,?,?,?,?,?,?)`,
   );
@@ -270,7 +284,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       avatar: string | null;
       guilds: string[];
       roles: string[];
-      guildOwner: boolean;
       accessToken?: string | null;
       refreshToken?: string | null;
       tokenExpiresAt?: number | null;
@@ -279,15 +292,14 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       const now = Date.now();
       const checkedAt = u.rolesCheckedAt ?? now;
       db.prepare(
-        `insert into users (id,username,discord_name,avatar,guilds_json,roles_json,guild_owner,access_token,refresh_token,token_expires_at,roles_checked_at,updated_at)
-         values (?,?,?,?,?,?,?,?,?,?,?,?)
+        `insert into users (id,username,discord_name,avatar,guilds_json,roles_json,access_token,refresh_token,token_expires_at,roles_checked_at,updated_at)
+         values (?,?,?,?,?,?,?,?,?,?,?)
          on conflict(id) do update set
            username=excluded.username,
            discord_name=excluded.discord_name,
            avatar=excluded.avatar,
            guilds_json=excluded.guilds_json,
            roles_json=excluded.roles_json,
-           guild_owner=excluded.guild_owner,
            access_token=coalesce(excluded.access_token, users.access_token),
            refresh_token=coalesce(excluded.refresh_token, users.refresh_token),
            token_expires_at=coalesce(excluded.token_expires_at, users.token_expires_at),
@@ -300,7 +312,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         u.avatar,
         JSON.stringify(u.guilds),
         JSON.stringify(u.roles),
-        u.guildOwner ? 1 : 0,
         u.accessToken ?? null,
         u.refreshToken ?? null,
         u.tokenExpiresAt ?? null,
@@ -314,7 +325,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       patch: {
         guilds?: string[];
         roles?: string[];
-        guildOwner?: boolean;
         discordName?: string;
         accessToken?: string | null;
         refreshToken?: string | null;
@@ -330,7 +340,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
            discord_name=?,
            guilds_json=?,
            roles_json=?,
-           guild_owner=?,
            access_token=?,
            refresh_token=?,
            token_expires_at=?,
@@ -341,7 +350,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         patch.discordName ?? cur.discordName,
         JSON.stringify(patch.guilds ?? cur.guilds),
         JSON.stringify(patch.roles ?? cur.roles),
-        (patch.guildOwner ?? cur.guildOwner) ? 1 : 0,
         patch.accessToken !== undefined ? patch.accessToken : cur.accessToken,
         patch.refreshToken !== undefined ? patch.refreshToken : cur.refreshToken,
         patch.tokenExpiresAt !== undefined ? patch.tokenExpiresAt : cur.tokenExpiresAt,
@@ -456,24 +464,27 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
               .prepare(`select id, from_zone, to_zone, created_by from connections where map_id=? and deleted_at is null and size in (7, 20) and expires_at>? order by id asc`)
               .all(mapId, now) as { id: number; from_zone: string; to_zone: string; created_by: string }[];
 
-            const adj = new Map<string, string[]>();
-            for (const r of liveRows) {
-              (adj.get(r.from_zone) ?? adj.set(r.from_zone, []).get(r.from_zone)!).push(r.to_zone);
-              (adj.get(r.to_zone) ?? adj.set(r.to_zone, []).get(r.to_zone)!).push(r.from_zone);
-            }
-            const reachable = new Set<string>();
-            if (adj.has(hoZoneId)) {
-              reachable.add(hoZoneId);
+            const reachFromHo = (rows: typeof liveRows): Set<string> => {
+              const adj = new Map<string, string[]>();
+              for (const r of rows) {
+                (adj.get(r.from_zone) ?? adj.set(r.from_zone, []).get(r.from_zone)!).push(r.to_zone);
+                (adj.get(r.to_zone) ?? adj.set(r.to_zone, []).get(r.to_zone)!).push(r.from_zone);
+              }
+              const seen = new Set<string>();
+              if (!adj.has(hoZoneId)) return seen;
+              seen.add(hoZoneId);
               const q = [hoZoneId];
               for (let i = 0; i < q.length; i++) {
                 for (const nxt of adj.get(q[i]) ?? []) {
-                  if (!reachable.has(nxt)) {
-                    reachable.add(nxt);
+                  if (!seen.has(nxt)) {
+                    seen.add(nxt);
                     q.push(nxt);
                   }
                 }
               }
-            }
+              return seen;
+            };
+            const reachable = reachFromHo(liveRows);
 
             if (reachable.size > 0) {
               const day = utcDay(now);
@@ -510,13 +521,14 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
                 }
               }
 
-              // Daily 500k Royal bonus (separate from 250k/day cap): first person each UTC day to link HO to a Royal zone
-              let royalZoneId: string | null = null;
-              if (reachable.has(c.from) && isRoyalWorldZone(c.from)) royalZoneId = c.from;
-              else if (reachable.has(c.to) && isRoyalWorldZone(c.to)) royalZoneId = c.to;
-              else {
+              // Daily 500k Royal bonus (separate from 250k/day cap): first person each UTC day whose portal makes a
+              // Royal zone reachable from HO that wasn't before. A link that already existed doesn't count.
+              const reachableBefore = reachFromHo(liveRows.filter((r) => r.id !== connId));
+              const newlyLinked = (z: string) => reachable.has(z) && !reachableBefore.has(z) && isRoyalWorldZone(z);
+              let royalZoneId: string | null = newlyLinked(c.from) ? c.from : newlyLinked(c.to) ? c.to : null;
+              if (!royalZoneId) {
                 for (const nid of reachable) {
-                  if (isRoyalWorldZone(nid)) { royalZoneId = nid; break; }
+                  if (newlyLinked(nid)) { royalZoneId = nid; break; }
                 }
               }
               if (royalZoneId) {
@@ -573,11 +585,12 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
             ? { status: 'approved', reviewedBy: user, reviewedAt: now }
             : { status: 'pending' },
         );
-        if (opts?.isAdmin) {
-          db.prepare(`update silver_ledger set revoked_at=? where map_id=? and connection_id=? and revoked_at is null`).run(now, mapId, id);
-        }
+        if (opts?.isAdmin) revokeSilverFor.run(now, mapId, id);
       } else {
         log(mapId, user, 'delete', id, c.created_by, reason);
+        // Deleting your own portal gives back its silver, so a made-up entry can't be cashed in and then removed
+        // before anyone gets the chance to flag it.
+        if (c.created_by === user) revokeSilverFor.run(now, mapId, id);
       }
       return true;
     },
@@ -620,9 +633,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
           .get(eventId, mapId) as any;
         if (!ev) return false;
         db.prepare(`update events set review_status=?, reviewed_by=?, reviewed_at=? where id=?`).run(status, adminId, now, eventId);
-        if (decision === 'approve' && ev.connection_id) {
-          db.prepare(`update silver_ledger set revoked_at=? where map_id=? and connection_id=? and revoked_at is null`).run(now, mapId, ev.connection_id);
-        }
+        if (decision === 'approve' && ev.connection_id) revokeSilverFor.run(now, mapId, ev.connection_id);
         return true;
       })();
     },
@@ -660,20 +671,18 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     /** Credit the people whose portals a member actually routed through. */
     routeUsed(mapId: string, user: string, ids: number[]) {
       const get = db.prepare(`select created_by from connections where id=? and map_id=?`);
-      for (const id of ids) {
+      const already = db.prepare(`select 1 from events where map_id=? and user=? and kind='route' and connection_id=? limit 1`);
+      for (const id of new Set(ids)) {
         const c = get.get(id, mapId) as any;
-        if (c) log(mapId, user, 'route', id, c.created_by);
+        // Each member credits a portal once, so the leaderboard can't be pumped by resending the same route
+        if (c && !already.get(mapId, user, id)) log(mapId, user, 'route', id, c.created_by);
       }
     },
 
     rewardsStatus(mapId: string, userId: string, now = Date.now()): RewardsStatus {
       const day = utcDay(now);
       const hoZoneId = REWARD_HO_ZONE_ID;
-      const myBalance = Math.max(
-        0,
-        (db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`).get(mapId, userId) as any)
-          .bal as number,
-      );
+      const myBalance = balanceOf(mapId, userId);
       const myTodayConnectionSilver = (
         db
           .prepare(
@@ -705,23 +714,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       };
     },
 
-    recordPayout(mapId: string, userId: string, adminId: string, amount?: number, now = Date.now(), note?: string): { paid: number; balance: number } {
-      return db.transaction(() => {
-        const curBal = Math.max(
-          0,
-          (db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`).get(mapId, userId) as any)
-            .bal as number,
-        );
-        const toPay = amount === undefined ? curBal : Math.min(curBal, Math.max(0, Math.round(amount)));
-        if (toPay <= 0) return { paid: 0, balance: curBal };
-        const cleanNote = note?.trim().slice(0, 200) || 'In-game payout';
-        db.prepare(
-          `insert into silver_ledger (map_id,user_id,kind,amount,connection_id,actor_id,day_utc,note,created_at) values (?,?,?,?,?,?,?,?,?)`,
-        ).run(mapId, userId, 'payout', -toPay, null, adminId, utcDay(now), cleanNote, now);
-        return { paid: toPay, balance: curBal - toPay };
-      })();
-    },
-
     adjustSilver(
       mapId: string,
       userId: string,
@@ -738,13 +730,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       if (kind === 'adjustment' && !note) return { ok: false, error: 'Please include a short reason for the adjustment' };
 
       return db.transaction(() => {
-        const curBal = Math.max(
-          0,
-          (db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`).get(mapId, userId) as any)
-            .bal as number,
-        );
+        const curBal = balanceOf(mapId, userId);
         const nextBal = curBal + amount;
-        if (nextBal < 0) {
+        if (amount < 0 && nextBal < 0) {
           return { ok: false as const, error: `Cannot reduce balance below 0 (current balance: ${curBal.toLocaleString()})` };
         }
         const info = db
@@ -783,33 +771,19 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
     silverAudit(mapId: string, opts: { userId?: string; limit?: number } = {}): SilverAuditEntry[] {
       const limit = Math.min(200, Math.max(1, opts.limit ?? 50));
-      const rows = (opts.userId
-        ? db
-            .prepare(
-              `select s.id, s.user_id, coalesce(u.discord_name, s.user_id) user_name,
-                      s.kind, s.amount, s.actor_id, coalesce(a.discord_name, s.actor_id, 'Admin') actor_name,
-                      s.note, s.created_at
-               from silver_ledger s
-               left join users u on u.id = s.user_id
-               left join users a on a.id = s.actor_id
-               where s.map_id=? and s.user_id=? and s.kind in ('payout','adjustment') and s.revoked_at is null
-               order by s.created_at desc, s.id desc
-               limit ?`,
-            )
-            .all(mapId, opts.userId, limit)
-        : db
-            .prepare(
-              `select s.id, s.user_id, coalesce(u.discord_name, s.user_id) user_name,
-                      s.kind, s.amount, s.actor_id, coalesce(a.discord_name, s.actor_id, 'Admin') actor_name,
-                      s.note, s.created_at
-               from silver_ledger s
-               left join users u on u.id = s.user_id
-               left join users a on a.id = s.actor_id
-               where s.map_id=? and s.kind in ('payout','adjustment') and s.revoked_at is null
-               order by s.created_at desc, s.id desc
-               limit ?`,
-            )
-            .all(mapId, limit)) as any[];
+      const rows = db
+        .prepare(
+          `select s.id, s.user_id, coalesce(u.discord_name, s.user_id) user_name,
+                  s.kind, s.amount, s.actor_id, coalesce(a.discord_name, s.actor_id, 'Admin') actor_name,
+                  s.note, s.created_at
+           from silver_ledger s
+           left join users u on u.id = s.user_id
+           left join users a on a.id = s.actor_id
+           where s.map_id=@m and (@u is null or s.user_id=@u) and s.kind in ('payout','adjustment') and s.revoked_at is null
+           order by s.created_at desc, s.id desc
+           limit @limit`,
+        )
+        .all({ m: mapId, u: opts.userId ?? null, limit }) as any[];
       return rows.map((r) => ({
         id: r.id,
         userId: r.user_id,
@@ -848,7 +822,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       return rows.map((r) => ({
         userId: r.user_id,
         user: r.user_name,
-        balance: Math.max(0, r.balance as number),
+        balance: r.balance as number,
       }));
     },
 
@@ -900,13 +874,13 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         });
       }
       for (const s of silverRows) {
-        const balance = Math.max(0, s.balance as number);
+        const balance = s.balance as number;
         const existing = byUser.get(s.user_id);
         if (existing) {
           existing.silverBalance = balance;
           existing.silverEarned = s.earned;
           existing.royalBonuses = s.royals;
-        } else if (balance > 0 || s.earned > 0) {
+        } else if (balance !== 0 || s.earned > 0) {
           byUser.set(s.user_id, {
             userId: s.user_id,
             user: s.user,
@@ -922,7 +896,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         }
       }
       return [...byUser.values()]
-        .filter((s) => s.added + s.corrected + s.usedInRoutes > 0 || s.silverBalance > 0 || s.silverEarned > 0)
+        .filter((s) => s.added + s.corrected + s.usedInRoutes > 0 || s.silverBalance !== 0 || s.silverEarned > 0)
         .sort((a, b) => (b.added + b.corrected) - (a.added + a.corrected) || b.silverBalance - a.silverBalance);
     },
   };

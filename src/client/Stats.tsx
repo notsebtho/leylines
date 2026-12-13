@@ -158,7 +158,7 @@ export function Stats({ isAdmin, onFlagsChange }: { isAdmin: boolean; onFlagsCha
             <div>
               <div className="muted small">Your silver balance</div>
               <div className="rewards-bal" title={`${rewards.myBalance.toLocaleString()} silver`}>
-                {formatSilver(rewards.myBalance)} <span>silver</span>
+                {formatSilver(rewards.myBalance)} <span>{rewards.myBalance < 0 ? 'silver owed back (a paid entry was flagged wrong)' : 'silver'}</span>
               </div>
             </div>
             <span className="utc-pill" title="Daily limits and Royal bonus reset at 00:00 UTC">UTC {rewards.dayUtc}</span>
@@ -218,7 +218,7 @@ export function Stats({ isAdmin, onFlagsChange }: { isAdmin: boolean; onFlagsCha
                   className="silver-cell"
                   title={`Balance: ${r.silverBalance.toLocaleString()} silver · Earned in window: ${r.silverEarned.toLocaleString()}${r.royalBonuses > 0 ? ` (${r.royalBonuses}× Royal bonus)` : ''}`}
                 >
-                  <span className={r.silverBalance > 0 ? 'silver-amt' : 'muted'}>{formatSilver(r.silverBalance)}</span>
+                  <span className={r.silverBalance > 0 ? 'silver-amt' : r.silverBalance < 0 ? 'warn-time' : 'muted'}>{formatSilver(r.silverBalance)}</span>
                   {isAdmin && (
                     <button
                       type="button"

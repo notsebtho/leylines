@@ -14,7 +14,6 @@ const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
   avatar: null,
   guilds: ['g1'],
   roles: [],
-  guildOwner: false,
   accessToken: null,
   refreshToken: null,
   tokenExpiresAt: null,
@@ -46,7 +45,7 @@ describe('access evaluation', () => {
     expect(evaluateAccess(baseUser({ guilds: ['other'], roles: ['r-admin'] }), cfg, [])).toBe('none');
   });
 
-  it('grants admin to guild owner, DISCORD_ADMIN_USER_IDS, and map_access DB rules', () => {
+  it('grants admin via DISCORD_ADMIN_USER_IDS and map_access DB rules', () => {
     const cfg = loadAuthConfig({
       DISCORD_CLIENT_ID: 'id',
       DISCORD_CLIENT_SECRET: 'sec',
@@ -54,7 +53,6 @@ describe('access evaluation', () => {
       DISCORD_VIEW_ROLE_IDS: 'r-view',
       DISCORD_ADMIN_USER_IDS: '999',
     });
-    expect(evaluateAccess(baseUser({ guildOwner: true }), cfg, [])).toBe('admin');
     expect(evaluateAccess(baseUser({ id: '999', guilds: [] }), cfg, [])).toBe('admin');
     expect(evaluateAccess(baseUser({ id: '200', guilds: ['g2'] }), cfg, [{ subjectType: 'guild', subjectId: 'g2', level: 'view' }])).toBe('view');
   });
@@ -112,9 +110,7 @@ describe('automatic Discord role refresh without relogin', () => {
 
     let liveRoles: string[] = [];
     const fetchMock = (async (url: string) => {
-      if (url.endsWith('/users/@me/guilds')) {
-        return new Response(JSON.stringify([{ id: 'g1', owner: false }]), { status: 200 });
-      }
+      if (url.endsWith('/users/@me/guilds')) throw new Error('must not list all servers');
       if (url.endsWith('/users/@me/guilds/g1/member')) {
         return new Response(JSON.stringify({ nick: 'Alice', roles: liveRoles }), { status: 200 });
       }
@@ -130,7 +126,6 @@ describe('automatic Discord role refresh without relogin', () => {
       avatar: null,
       guilds: ['g1'],
       roles: [],
-      guildOwner: false,
       accessToken: 'tok-1',
       refreshToken: 'ref-1',
       tokenExpiresAt: Date.now() + 3600_000,
@@ -184,9 +179,7 @@ describe('automatic Discord role refresh without relogin', () => {
       if (failTransient) return new Response('service unavailable', { status: 503 });
       const authHdr = (init?.headers as Record<string, string>)?.authorization;
       if (authHdr !== 'Bearer tok-fresh') return new Response('unauthorized', { status: 401 });
-      if (url.endsWith('/users/@me/guilds')) {
-        return new Response(JSON.stringify([{ id: 'g1', owner: false }]), { status: 200 });
-      }
+      if (url.endsWith('/users/@me/guilds')) throw new Error('must not list all servers');
       if (url.endsWith('/users/@me/guilds/g1/member')) {
         return new Response(JSON.stringify({ nick: 'Bob', roles: ['r-edit'] }), { status: 200 });
       }
@@ -201,7 +194,6 @@ describe('automatic Discord role refresh without relogin', () => {
       avatar: null,
       guilds: ['g1'],
       roles: ['r-view'],
-      guildOwner: false,
       accessToken: 'tok-expired',
       refreshToken: 'ref-1',
       tokenExpiresAt: Date.now() - 10_000,
@@ -235,7 +227,6 @@ describe('db users, sessions, and Discord display names', () => {
       avatar: 'hash',
       guilds: ['g1'],
       roles: ['r1'],
-      guildOwner: false,
     });
     expect(u1.displayName).toBe('SebDiscord');
 
@@ -260,7 +251,6 @@ describe('db users, sessions, and Discord display names', () => {
       avatar: 'hash2',
       guilds: ['g1'],
       roles: ['r1', 'r2'],
-      guildOwner: true,
     });
     expect(refreshed.portalBind).toBe('4301');
     expect(refreshed.homeZone).toBe('TNL-193');
@@ -280,9 +270,9 @@ describe('db users, sessions, and Discord display names', () => {
 describe('wrong-entry flag admin review', () => {
   it('holds non-admin wrong flags for admin review without lowering accuracy until confirmed', () => {
     const db = openDb(':memory:');
-    db.upsertUser({ id: 'mapper', username: 'mapper', discordName: 'Mapper', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
-    db.upsertUser({ id: 'troll', username: 'troll', discordName: 'Troll', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
-    db.upsertUser({ id: 'admin', username: 'admin', discordName: 'Admin', avatar: null, guilds: ['g1'], roles: [], guildOwner: true });
+    db.upsertUser({ id: 'mapper', username: 'mapper', discordName: 'Mapper', avatar: null, guilds: ['g1'], roles: [] });
+    db.upsertUser({ id: 'troll', username: 'troll', discordName: 'Troll', avatar: null, guilds: ['g1'], roles: [] });
+    db.upsertUser({ id: 'admin', username: 'admin', discordName: 'Admin', avatar: null, guilds: ['g1'], roles: [] });
 
     const c1 = db.upsert('main', 'mapper', { from: 'TNL-001', to: 'TNL-002', size: 7, minutesLeft: 120 }).conn;
     const c2 = db.upsert('main', 'mapper', { from: 'TNL-002', to: 'TNL-003', size: 20, minutesLeft: 120 }).conn;
@@ -327,9 +317,9 @@ describe('wrong-entry flag admin review', () => {
 describe('shared zone notes', () => {
   it('stores zone-scoped notes with author/timestamp and restricts deletion to author or admin', () => {
     const db = openDb(':memory:');
-    db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
-    db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
-    db.upsertUser({ id: 'adm', username: 'admin', discordName: 'Officer', avatar: null, guilds: ['g1'], roles: [], guildOwner: true });
+    db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [] });
+    db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [] });
+    db.upsertUser({ id: 'adm', username: 'admin', discordName: 'Officer', avatar: null, guilds: ['g1'], roles: [] });
 
     const n1 = db.addNote('main', 'u1', 'TNL-183', 'West HO belongs to Friendly Guild');
     const n2 = db.addNote('main', 'u2', 'TNL-183', 'East HO is hostile, watch gate');
@@ -358,9 +348,9 @@ describe('shared zone notes', () => {
 describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
   it('excludes api from leaderboard, awards 10k per HO-connected route up to 250k/UTC day, and 500k daily Royal bonus separately', () => {
     const db = openDb(':memory:');
-    db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
-    db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [], guildOwner: false });
-    db.upsertUser({ id: 'adm', username: 'admin', discordName: 'Officer', avatar: null, guilds: ['g1'], roles: [], guildOwner: true });
+    db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [] });
+    db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [] });
+    db.upsertUser({ id: 'adm', username: 'admin', discordName: 'Officer', avatar: null, guilds: ['g1'], roles: [] });
 
     const day1 = Date.UTC(2026, 11, 13, 12, 0, 0);
     const day2 = Date.UTC(2026, 11, 14, 0, 5, 0); // next UTC day
@@ -384,10 +374,12 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     expect(bridge.silverEarned).toBe(20_000);
     expect(bridge.royalBonus).toBe(false);
 
-    // Delete-and-readd of the same live pair cannot farm extra silver
+    // Deleting your own portal hands its silver back; re-adding just earns it once more (no farming)
     expect(db.remove('main', 'u1', bridge.conn.id, 'collapsed')).toBe(true);
+    expect(db.rewardsStatus('main', 'u1', day1 + 5_000).myBalance).toBe(10_000);
     const readd = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-100', size: 7, minutesLeft: 240 }, day1 + 10_000);
-    expect(readd.silverEarned).toBe(0);
+    expect(readd.silverEarned).toBe(10_000);
+    expect(db.rewardsStatus('main', 'u1', day1 + 10_000).myBalance).toBe(20_000);
 
     // Connecting HO to Brecilien (5003) or Outlands black zone (4358) does NOT trigger the Royal bonus
     const blackExit = db.upsert('main', 'u1', { from: 'TNL-001', to: '4358', size: 7, minutesLeft: 240 }, day1 + 20_000);
@@ -440,7 +432,7 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     expect(db.rewardsStatus('main', 'u1', day2).myBalance).toBe(760_000);
 
     // Admin payout settles Alice's unpaid balance to 0
-    expect(db.recordPayout('main', 'u1', 'adm', undefined, day2 + 1000)).toEqual({ paid: 760_000, balance: 0 });
+    expect(db.adjustSilver('main', 'u1', 'adm', -760_000, { kind: 'payout', now: day2 + 1000 })).toMatchObject({ ok: true, balance: 0 });
     expect(db.rewardsStatus('main', 'u1', day2 + 1000).myBalance).toBe(0);
 
     // Admin manual adjustments (+ and -) with audit trail and overdraft protection

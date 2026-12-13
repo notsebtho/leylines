@@ -42,8 +42,6 @@ export const api = {
   routeUsed: (ids: number[]) => call('POST', `/api/maps/${MAP_ID}/route-used`, { ids }),
   stats: (days: number) => call<MemberStats[]>('GET', `/api/maps/${MAP_ID}/stats?days=${days}`),
   rewards: () => call<RewardsStatus>('GET', `/api/maps/${MAP_ID}/rewards`),
-  payout: (userId: string, amount?: number, note?: string) =>
-    call<{ ok: true; paid: number; balance: number }>('POST', `/api/maps/${MAP_ID}/payouts`, { userId, ...(amount !== undefined ? { amount } : {}), ...(note ? { note } : {}) }),
   silverAudit: (opts?: { userId?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     if (opts?.userId) qs.set('userId', opts.userId);

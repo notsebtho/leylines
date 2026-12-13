@@ -45,8 +45,11 @@ from https://discord.com/developers/applications:
 - Set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `PUBLIC_URL`, and `DISCORD_GUILD_ID`.
 - Optionally set `DISCORD_VIEW_ROLE_IDS`, `DISCORD_EDIT_ROLE_IDS`, `DISCORD_ADMIN_ROLE_IDS`, or
   `DISCORD_ADMIN_USER_IDS` (comma-separated IDs). If no role lists are set, every member of
-  `DISCORD_GUILD_ID` gets edit access, and the server owner gets admin access. Additional per-map grants
-  can also be added to the `map_access` table.
+  `DISCORD_GUILD_ID` gets edit access. Put the server owner's user ID in `DISCORD_ADMIN_USER_IDS` (or give
+  them an admin role) to make them an admin. Additional per-map grants for single users or roles can be
+  added to the `map_access` table.
+- Sign-in asks Discord only for `identify` and `guilds.members.read`. Leylines never sees which other
+  servers someone is in; it only asks Discord whether they're a member of `DISCORD_GUILD_ID`.
 - In local dev (`NODE_ENV !== 'production'`), leaving `DISCORD_CLIENT_ID` unset falls back to a local
   display-name input in Settings.
 

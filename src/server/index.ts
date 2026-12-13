@@ -33,7 +33,7 @@ const broadcast = (mapId: string, payload: unknown) => {
 
 app.get<{ Params: { map: string } }>('/api/maps/:map', async (req, reply) => {
   if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
-  return db.getMap(req.params.map) ?? reply.code(404).send({ error: 'No such map' });
+  return db.getMap(req.params.map);
 });
 
 app.get<{ Params: { map: string } }>('/api/maps/:map/connections', async (req, reply) => {
@@ -84,7 +84,6 @@ app.post<{ Params: { map: string }; Querystring: { dryRun?: string }; Body: Bulk
     const { map } = req.params;
     const authUser = await auth.requireMapAccess(req, reply, map, 'edit');
     if (!authUser) return;
-    if (!db.getMap(map)) return reply.code(404).send({ error: 'No such map' });
 
     const body = req.body;
     const items = Array.isArray(body) ? body : (body?.connections ?? body?.portals);
@@ -250,19 +249,6 @@ app.get<{ Params: { map: string } }>('/api/maps/:map/rewards', async (req, reply
   const user = await auth.requireMapAccess(req, reply, req.params.map, 'view');
   if (!user) return;
   return db.rewardsStatus(req.params.map, user.id);
-});
-
-app.post<{ Params: { map: string }; Body: { userId?: string; amount?: number; note?: string } }>('/api/maps/:map/payouts', async (req, reply) => {
-  const admin = await auth.requireMapAccess(req, reply, req.params.map, 'admin');
-  if (!admin) return;
-  const userId = String(req.body?.userId ?? '').trim();
-  if (!userId) return reply.code(400).send({ error: 'userId is required' });
-  const amount = req.body?.amount !== undefined ? Number(req.body.amount) : undefined;
-  if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) {
-    return reply.code(400).send({ error: 'amount must be a positive number' });
-  }
-  const res = db.recordPayout(req.params.map, userId, admin.id, amount, Date.now(), req.body?.note);
-  return { ok: true, ...res };
 });
 
 app.get<{ Params: { map: string }; Querystring: { userId?: string; limit?: string } }>('/api/maps/:map/silver/audit', async (req, reply) => {

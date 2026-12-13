@@ -69,7 +69,6 @@ export function evaluateAccess(user: UserRecord, cfg: AuthConfig, dbRules: Acces
   }
 
   if (cfg.guildId && user.guilds.includes(cfg.guildId)) {
-    if (user.guildOwner) level = maxLevel(level, 'admin');
     const hasRoleGates = cfg.viewRoleIds.length > 0 || cfg.editRoleIds.length > 0 || cfg.adminRoleIds.length > 0;
     if (cfg.adminRoleIds.some((id) => user.roles.includes(id))) level = maxLevel(level, 'admin');
     if (cfg.editRoleIds.some((id) => user.roles.includes(id))) level = maxLevel(level, 'edit');
@@ -150,6 +149,11 @@ function toAuthUser(u: UserRecord, access: AccessLevel): AuthUser {
     avatarUrl: avatarUrlOf(u),
     access,
   };
+}
+
+/** Users that aren't real Discord accounts: the API key, and local dev without Discord. */
+function fakeUser(id: string, name: string, access: AccessLevel): AuthUser {
+  return { id, username: id, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: name, avatarUrl: null, access };
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -241,7 +245,7 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
   };
 
   /**
-   * Re-fetch a user's Discord guild membership and roles when stale (> roleRefreshTtlMs)
+   * Re-fetch the user's membership and roles in DISCORD_GUILD_ID when stale (> roleRefreshTtlMs)
    * or explicitly requested (subject to manualCooldownMs). Deduplicates concurrent calls per user.
    */
   const refreshUserRoles = async (u: UserRecord, refreshOpts?: { force?: boolean }): Promise<UserRecord> => {
@@ -266,7 +270,6 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
           db.updateUserDiscordAuth(u.id, {
             guilds: [],
             roles: [],
-            guildOwner: false,
             accessToken: null,
             refreshToken: null,
             tokenExpiresAt: null,
@@ -298,64 +301,31 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
 
       if (!accessToken) return u;
 
-      let guildsRes = await discordGet<{ id: string; owner?: boolean }[]>('/users/@me/guilds', accessToken, fetchFn);
-      if (guildsRes.status === 401) {
+      // Only ask about our one server (guilds.members.read). Discord answers 404/403 when the user isn't in it.
+      const memberPath = `/users/@me/guilds/${encodeURIComponent(cfg.guildId)}/member`;
+      type Member = { nick?: string | null; roles?: string[] };
+      let memRes = await discordGet<Member>(memberPath, accessToken, fetchFn);
+      if (memRes.status === 401) {
         const r = await tryRenew();
         if (r === 'revoked') return revokeTokens();
         if (r === 'transient' || !accessToken) return backOff();
-        guildsRes = await discordGet<{ id: string; owner?: boolean }[]>('/users/@me/guilds', accessToken, fetchFn);
-        if (guildsRes.status === 401) return revokeTokens();
+        memRes = await discordGet<Member>(memberPath, accessToken, fetchFn);
+        if (memRes.status === 401) return revokeTokens();
       }
-      if (!guildsRes.data) return backOff();
-
-      const guilds = guildsRes.data.map((g) => g.id);
-      const targetGuild = guildsRes.data.find((g) => g.id === cfg.guildId);
-      if (!targetGuild) {
-        // User left or was kicked from the guild
-        return (
-          db.updateUserDiscordAuth(u.id, {
-            guilds,
-            roles: [],
-            guildOwner: false,
-            accessToken,
-            refreshToken,
-            tokenExpiresAt,
-            rolesCheckedAt: Date.now(),
-          }) ?? u
-        );
-      }
-
-      const memRes = await discordGet<{ nick?: string | null; roles?: string[] }>(
-        `/users/@me/guilds/${encodeURIComponent(cfg.guildId)}/member`,
-        accessToken,
-        fetchFn,
-      );
+      const tokens = { accessToken, refreshToken, tokenExpiresAt, rolesCheckedAt: Date.now() };
       if (memRes.status === 403 || memRes.status === 404) {
-        return (
-          db.updateUserDiscordAuth(u.id, {
-            guilds,
-            roles: [],
-            guildOwner: false,
-            accessToken,
-            refreshToken,
-            tokenExpiresAt,
-            rolesCheckedAt: Date.now(),
-          }) ?? u
-        );
+        // User left or was kicked from the server
+        return db.updateUserDiscordAuth(u.id, { guilds: [], roles: [], ...tokens }) ?? u;
       }
       if (!memRes.data) return backOff();
 
       const nextNick = memRes.data.nick?.trim().slice(0, 40);
       return (
         db.updateUserDiscordAuth(u.id, {
-          guilds,
+          guilds: [cfg.guildId],
           roles: memRes.data.roles ?? [],
-          guildOwner: Boolean(targetGuild.owner),
           discordName: nextNick || u.discordName,
-          accessToken,
-          refreshToken,
-          tokenExpiresAt,
-          rolesCheckedAt: Date.now(),
+          ...tokens,
         }) ?? u
       );
     })();
@@ -376,9 +346,7 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
     if (cfg.authMode === 'dev') {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       return {
-        user: name
-          ? { id: name, username: name, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: name, avatarUrl: null, access: 'admin' }
-          : null,
+        user: name ? fakeUser(name, name, 'admin') : null,
         canRefreshRoles: false,
       };
     }
@@ -411,6 +379,10 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
     mapId: string,
     required: Exclude<AccessLevel, 'none'>,
   ): Promise<AuthUser | null> => {
+    if (!db.getMap(mapId)) {
+      reply.code(404).send({ error: 'No such map' });
+      return null;
+    }
     const providedKey = extractApiKey(req);
     if (providedKey !== null) {
       if (!cfg.apiKey || !safeEqual(providedKey, cfg.apiKey)) {
@@ -421,19 +393,17 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
         reply.code(403).send({ error: 'Admin access required' });
         return null;
       }
-      return { id: 'api', username: 'api', discordName: 'API', portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: 'API', avatarUrl: null, access: 'edit' };
+      return fakeUser('api', 'API', 'edit');
     }
     if (cfg.authMode === 'dev') {
       const name = String(req.headers['x-user'] ?? '').trim().slice(0, 40);
       // In dev mode, allow read-only GET/stream without a name so the UI loads like before; writes require a name.
       if (!name) {
-        if (required === 'view') {
-          return { id: 'dev', username: 'dev', discordName: 'dev', portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: 'dev', avatarUrl: null, access: 'view' };
-        }
+        if (required === 'view') return fakeUser('dev', 'dev', 'view');
         reply.code(401).send({ error: 'Set your name first' });
         return null;
       }
-      return { id: name, username: name, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, displayName: name, avatarUrl: null, access: 'admin' };
+      return fakeUser(name, name, 'admin');
     }
     const { user } = await resolveForMap(req, mapId);
     if (!user) {
@@ -506,7 +476,8 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
         client_id: cfg.clientId,
         redirect_uri: redirectUriOf(req, cfg),
         response_type: 'code',
-        scope: 'identify guilds guilds.members.read',
+        // No `guilds` scope: we never see the list of servers a user is in, only whether they're in ours.
+        scope: 'identify guilds.members.read',
         state,
       });
       return reply.redirect(`https://discord.com/oauth2/authorize?${params.toString()}`);
@@ -554,39 +525,20 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
       if (!meRes.data) return fail('Could not load Discord profile');
       const me = meRes.data;
 
-      const guildsRes = await discordGet<{ id: string; owner?: boolean }[]>('/users/@me/guilds', tokenJson.access_token, fetchFn);
-      const guildsList = guildsRes.data ?? [];
-      const guilds = guildsList.map((g) => g.id);
-      const targetGuild = cfg.guildId ? guildsList.find((g) => g.id === cfg.guildId) : undefined;
-
-      let nick: string | null = null;
-      let roles: string[] = [];
-      if (cfg.guildId && targetGuild) {
-        const memRes = await discordGet<{ nick?: string | null; roles?: string[] }>(
-          `/users/@me/guilds/${encodeURIComponent(cfg.guildId)}/member`,
-          tokenJson.access_token,
-          fetchFn,
-        );
-        if (memRes.data) {
-          nick = memRes.data.nick ?? null;
-          roles = memRes.data.roles ?? [];
-        }
-      }
-
-      const discordName = (nick || me.global_name || me.username).trim().slice(0, 40);
-      db.upsertUser({
+      const user = db.upsertUser({
         id: me.id,
         username: me.username,
-        discordName,
+        discordName: (me.global_name || me.username).trim().slice(0, 40),
         avatar: me.avatar ?? null,
-        guilds,
-        roles,
-        guildOwner: Boolean(targetGuild?.owner),
+        guilds: [],
+        roles: [],
         accessToken: tokenJson.access_token,
         refreshToken: tokenJson.refresh_token ?? null,
         tokenExpiresAt,
-        rolesCheckedAt: Date.now(),
+        rolesCheckedAt: 0,
       });
+      // Same membership/roles/nickname check that runs every few minutes afterwards
+      await refreshUserRoles(user, { force: true });
 
       const sessionToken = db.createSession(me.id, SESSION_TTL_SEC * 1000);
       appendCookie(reply, serializeCookie(SESSION_COOKIE, sessionToken, { maxAge: SESSION_TTL_SEC, path: '/', secure }));
