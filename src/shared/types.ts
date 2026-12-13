@@ -19,7 +19,6 @@ export interface AuthUser {
   id: string;
   username: string;
   discordName: string;
-  ign: string | null;
   portalBind: string | null;
   homeZone: string | null;
   displayName: string;

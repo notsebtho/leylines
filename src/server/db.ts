@@ -7,7 +7,6 @@ export interface UserRecord {
   id: string;
   username: string;
   discordName: string;
-  ign: string | null;
   portalBind: string | null;
   homeZone: string | null;
   displayName: string;
@@ -120,7 +119,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     expiresAt: r.expires_at, createdBy: r.created_by_name ?? r.created_by, createdAt: r.created_at, updatedAt: r.updated_at,
   });
   const userRow = (r: any): UserRecord => {
-    const ign = (r.ign as string | null) ?? null;
     const portalBind = (r.portal_bind as string | null) ?? null;
     const homeZone = (r.home_zone as string | null) ?? null;
     const discordName = r.discord_name as string;
@@ -128,10 +126,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       id: r.id,
       username: r.username,
       discordName,
-      ign,
       portalBind,
       homeZone,
-      displayName: (ign && ign.trim()) || discordName || r.username,
+      displayName: discordName || r.username,
       avatar: (r.avatar as string | null) ?? null,
       guilds: JSON.parse(r.guilds_json || '[]'),
       roles: JSON.parse(r.roles_json || '[]'),
@@ -143,7 +140,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       updatedAt: r.updated_at,
     };
   };
-  const selectConn = `select c.*, coalesce(nullif(u.ign,''), u.discord_name, c.created_by) created_by_name
+  const selectConn = `select c.*, coalesce(u.discord_name, c.created_by) created_by_name
                       from connections c left join users u on u.id = c.created_by`;
   const logEvent = db.prepare(
     `insert into events (map_id,user,kind,connection_id,credited_to,reason,at) values (?,?,?,?,?,?,?)`,
@@ -246,11 +243,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     getUser(id: string): UserRecord | null {
       const r = db.prepare(`select * from users where id=?`).get(id);
       return r ? userRow(r) : null;
-    },
-    setUserIgn(id: string, ign: string | null): UserRecord | null {
-      const cleaned = ign?.trim().slice(0, 40) || null;
-      db.prepare(`update users set ign=?, updated_at=? where id=?`).run(cleaned, Date.now(), id);
-      return this.getUser(id);
     },
     setUserPortalBind(id: string, portalBind: string | null): UserRecord | null {
       db.prepare(`update users set portal_bind=?, updated_at=? where id=?`).run(portalBind, Date.now(), id);
@@ -360,7 +352,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       const rows = db
         .prepare(
           `select u.user user_id,
-             coalesce(nullif(usr.ign,''), usr.discord_name, u.user) user,
+             coalesce(usr.discord_name, u.user) user,
              sum(case when e.kind='add' and e.user=u.user then 1 else 0 end) added,
              sum(case when e.kind='correct' and e.user=u.user then 1 else 0 end) corrected,
              sum(case when e.kind='route' and e.credited_to=u.user and e.user<>u.user then 1 else 0 end) used,

@@ -6,7 +6,6 @@ const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
   id: '100',
   username: 'alice',
   discordName: 'AliceNick',
-  ign: null,
   portalBind: null,
   homeZone: null,
   displayName: 'AliceNick',
@@ -224,8 +223,8 @@ describe('automatic Discord role refresh without relogin', () => {
   });
 });
 
-describe('db users, sessions, and IGN display names', () => {
-  it('preserves IGN across Discord profile refreshes and resolves names in connections & stats', () => {
+describe('db users, sessions, and Discord display names', () => {
+  it('preserves user settings across Discord profile refreshes and resolves names in connections & stats', () => {
     const db = openDb(':memory:');
     const u1 = db.upsertUser({
       id: '12345',
@@ -245,15 +244,11 @@ describe('db users, sessions, and IGN display names', () => {
     expect(db.live('main')[0].createdBy).toBe('SebDiscord');
     expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebDiscord', added: 1 });
 
-    // Setting IGN, portalBind, and homeZone updates user and persists across Discord refreshes
-    const updated = db.setUserIgn(u1.id, 'SebInGame')!;
-    expect(updated.displayName).toBe('SebInGame');
+    // Setting portalBind and homeZone updates user and persists across Discord refreshes
     expect(db.setUserPortalBind(u1.id, '4301')?.portalBind).toBe('4301');
     expect(db.setUserHome(u1.id, 'TNL-193')?.homeZone).toBe('TNL-193');
-    expect(db.live('main')[0].createdBy).toBe('SebInGame');
-    expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebInGame', added: 1 });
 
-    // Re-logging in via Discord preserves IGN, portalBind, and homeZone while refreshing Discord nick/roles
+    // Re-logging in via Discord preserves portalBind and homeZone while refreshing Discord nick/roles
     const refreshed = db.upsertUser({
       id: '12345',
       username: 'seb',
@@ -263,14 +258,12 @@ describe('db users, sessions, and IGN display names', () => {
       roles: ['r1', 'r2'],
       guildOwner: true,
     });
-    expect(refreshed.ign).toBe('SebInGame');
     expect(refreshed.portalBind).toBe('4301');
     expect(refreshed.homeZone).toBe('TNL-193');
-    expect(refreshed.displayName).toBe('SebInGame');
+    expect(refreshed.displayName).toBe('SebNewNick');
     expect(refreshed.roles).toEqual(['r1', 'r2']);
-
-    // Clearing IGN falls back to refreshed Discord nick
-    expect(db.setUserIgn(u1.id, '')?.displayName).toBe('SebNewNick');
+    expect(db.live('main')[0].createdBy).toBe('SebNewNick');
+    expect(db.stats('main', 0)[0]).toMatchObject({ userId: '12345', user: 'SebNewNick', added: 1 });
 
     // Logout revokes session
     db.deleteSession(token);

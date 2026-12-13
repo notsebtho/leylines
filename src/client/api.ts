@@ -29,7 +29,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 export const api = {
   me: (opts?: { refresh?: boolean }) =>
     call<AuthStatus>('GET', `/api/auth/me?map=${MAP_ID}${opts?.refresh ? '&refresh=1' : ''}`),
-  updateMe: (patch: { ign?: string | null; portalBind?: string | null; homeZone?: string | null }) =>
+  updateMe: (patch: { portalBind?: string | null; homeZone?: string | null }) =>
     call<{ user: AuthUser }>('PUT', `/api/auth/me?map=${MAP_ID}`, patch),
   logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
   map: () => call<{ id: string; name: string; home: string | null }>('GET', `/api/maps/${MAP_ID}`),

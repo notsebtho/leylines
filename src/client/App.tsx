@@ -78,9 +78,6 @@ export function App() {
   const [tab, setTab] = useState<Tab>('add');
   const [mode, setMode] = useState<EntryMode>(() => (store.get('rm.mode') as EntryMode) || 'form');
   const [devUser, setDevUser] = useState(getUser());
-  const [ignDraft, setIgnDraft] = useState('');
-  const [ignStatus, setIgnStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [ignBusy, setIgnBusy] = useState(false);
   const [portalBind, setPortalBindState] = useState<string | null>(() => {
     const saved = store.get('rm.portalBind');
     return saved && PORTAL_BIND_IDS.has(saved) ? saved : null;
@@ -132,7 +129,6 @@ export function App() {
   const applyAuth = useCallback((res: AuthStatus, isInitial = false) => {
     setAuth(res);
     if (res.user) {
-      setIgnDraft(res.user.ign ?? '');
       if (res.user.portalBind !== undefined) {
         const pb = res.user.portalBind && PORTAL_BIND_IDS.has(res.user.portalBind) ? res.user.portalBind : null;
         setPortalBindState(pb);
@@ -223,22 +219,6 @@ export function App() {
       api.updateMe({ portalBind: next })
         .then(({ user }) => setAuth((a) => (a ? { ...a, user } : a)))
         .catch((e) => alertLine(e));
-    }
-  };
-
-  const saveIgn = async (value: string | null) => {
-    setIgnBusy(true);
-    setIgnStatus(null);
-    try {
-      const { user } = await api.updateMe({ ign: value });
-      setAuth((a) => (a ? { ...a, user } : a));
-      setIgnDraft(user.ign ?? '');
-      setIgnStatus({ ok: true, text: user.ign ? `Showing as ${user.displayName}` : `Using Discord name (${user.discordName})` });
-      api.list().then(setConns).catch(() => {});
-    } catch (e) {
-      setIgnStatus({ ok: false, text: (e as Error).message });
-    } finally {
-      setIgnBusy(false);
     }
   };
 
@@ -436,24 +416,6 @@ export function App() {
                   </div>
                   <button className="ghost" onClick={logout}>Sign out</button>
                 </div>
-                <form className="field" onSubmit={(e) => { e.preventDefault(); saveIgn(ignDraft); }}>
-                  <span>In-game name (optional override)</span>
-                  <div className="ign-row">
-                    <input
-                      value={ignDraft}
-                      maxLength={40}
-                      onChange={(e) => { setIgnDraft(e.target.value); setIgnStatus(null); }}
-                      placeholder={auth.user.discordName}
-                    />
-                    <button className="secondary" type="submit" disabled={ignBusy || ignDraft.trim() === (auth.user.ign ?? '')}>Save</button>
-                  </div>
-                  {auth.user.ign && (
-                    <button type="button" className="link muted small" disabled={ignBusy} onClick={() => saveIgn(null)}>
-                      Reset to Discord name ({auth.user.discordName})
-                    </button>
-                  )}
-                  {ignStatus && <span className={ignStatus.ok ? 'ok small' : 'err small'}>{ignStatus.text}</span>}
-                </form>
               </>
             ) : (
               <>
