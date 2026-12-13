@@ -30,7 +30,7 @@ export interface EdgeVisual {
 export function getEdgeVisual(
   conn: Connection,
   now: number,
-  opts: { isHubEdge: boolean; dimmed: boolean; highlighted: boolean },
+  opts: { isHubEdge: boolean; highlighted: boolean },
 ): EdgeVisual {
   const minutesLeft = (conn.expiresAt - now) / 60_000;
   const baseColor = conn.size === 20 ? COLOR_20 : COLOR_7;
@@ -39,7 +39,7 @@ export function getEdgeVisual(
   if (minutesLeft <= 0) {
     return {
       stroke: COLOR_GHOST,
-      opacity: opts.highlighted ? 0.65 : opts.dimmed ? 0.12 : 0.26,
+      opacity: opts.highlighted ? 0.65 : 0.26,
       widthPx: opts.highlighted ? 2.4 : 1.4,
       dash: '2 5',
       expired: true,
@@ -51,7 +51,7 @@ export function getEdgeVisual(
   if (minutesLeft < WARN_MINUTES) {
     return {
       stroke: COLOR_WARN,
-      opacity: opts.highlighted ? 1 : opts.dimmed ? 0.4 : 0.95,
+      opacity: opts.highlighted ? 1 : 0.95,
       widthPx: opts.highlighted ? baseWidth + 1.3 : baseWidth,
       dash: '0.1 5.5',
       expired: false,
@@ -63,7 +63,7 @@ export function getEdgeVisual(
   if (minutesLeft < SOFT_WARN_MINUTES) {
     return {
       stroke: baseColor,
-      opacity: opts.highlighted ? 1 : opts.dimmed ? 0.26 : 0.85,
+      opacity: opts.highlighted ? 1 : 0.85,
       widthPx: opts.highlighted ? baseWidth + 1.5 : baseWidth,
       dash: '9 6',
       expired: false,
@@ -75,7 +75,7 @@ export function getEdgeVisual(
   // Healthy (>= 4h)
   return {
     stroke: baseColor,
-    opacity: opts.highlighted ? 1 : opts.dimmed ? 0.26 : 0.9,
+    opacity: opts.highlighted ? 1 : 0.9,
     widthPx: opts.highlighted ? baseWidth + 1.5 : baseWidth,
     expired: false,
     warning: false,

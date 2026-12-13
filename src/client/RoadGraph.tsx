@@ -51,7 +51,6 @@ interface Props {
 
 const COLLAPSE_ZOOM = 0.42;
 const LOCAL_HUB_HOPS = 3;
-const LOCAL_EXIT_HOPS = 3;
 
 const WORLD_FILL: Record<string, string> = {
   blue: '#5b82b0',
@@ -444,29 +443,18 @@ export function RoadGraph({
     return out;
   }, [graph, layout.pos, collapsedHubs]);
 
-  // Compute node prominence & screen-space radius
+  // Compute node role & screen-space radius (all nodes stay full size & brightness regardless of distance)
   const nodeMeta = useMemo(() => {
-    const map = new Map<string, { role: 'hub' | 'exit' | 'bridge'; hop: number; local: boolean; radiusPx: number; dimmed: boolean }>();
+    const map = new Map<string, { role: 'hub' | 'exit' | 'bridge'; radiusPx: number }>();
     for (const id of visibleNodeIds) {
       const rid = realZoneId(id);
       const role = graph.roles.get(id) ?? 'hub';
-      const hop = hops.get(id) ?? 99;
-      const isHighlight =
-        rid === selected?.id ||
-        rid === current?.id ||
-        rid === home ||
-        highlightedNodes.has(id) ||
-        highlightedNodes.has(rid) ||
-        routeNodeIds.has(id) ||
-        routeNodeIds.has(rid);
-      const maxHops = role === 'hub' ? LOCAL_HUB_HOPS : LOCAL_EXIT_HOPS;
-      const local = isSmallGraph || hop <= maxHops || isHighlight;
       // Exits share the exact same footprint/size as hubs (circle vs square distinguishes them)
-      const radiusPx = rid === selected?.id ? 10 : local ? 8 : 5;
-      map.set(id, { role, hop, local, radiusPx, dimmed: !local });
+      const radiusPx = rid === selected?.id ? 10 : 8;
+      map.set(id, { role, radiusPx });
     }
     return map;
-  }, [visibleNodeIds, graph.roles, hops, selected?.id, current?.id, home, highlightedNodes, routeNodeIds, isSmallGraph]);
+  }, [visibleNodeIds, graph.roles, selected?.id]);
 
   // Screen-space collision-free radial label placement (Guarantees Criteria #1 & #2)
   const placedLabels = useMemo(() => {
@@ -533,18 +521,16 @@ export function RoadGraph({
       for (const step of route) push(step.zone.id);
     }
 
-    // 2. Local hubs (sorted by hop distance, then degree) — every local hub gets a label (above by default)
-    const localHubs = graph.hubs
-      .filter((h) => nodeMeta.get(h)?.local)
-      .sort((a, b) => {
-        const ha = hops.get(a) ?? 99;
-        const hb = hops.get(b) ?? 99;
-        if (ha !== hb) return ha - hb;
-        return (graph.adj.get(b)?.size ?? 0) - (graph.adj.get(a)?.size ?? 0);
-      });
-    for (const h of localHubs) push(h);
+    // 2. All hubs (sorted by hop distance from focal zone, then degree)
+    const hubsByPriority = [...graph.hubs].sort((a, b) => {
+      const ha = hops.get(a) ?? 99;
+      const hb = hops.get(b) ?? 99;
+      if (ha !== hb) return ha - hb;
+      return (graph.adj.get(b)?.size ?? 0) - (graph.adj.get(a)?.size ?? 0);
+    });
+    for (const h of hubsByPriority) push(h);
 
-    // 3. Hovered (even if outside local radius)
+    // 3. Hovered
     push(hoveredNodeId);
 
     // 4. Exits of the selected hub (guaranteed label priority when its hub is selected)
@@ -552,11 +538,11 @@ export function RoadGraph({
       for (const ex of graph.exitsByHub.get(selected.id)!) push(ex);
     }
 
-    // 5. Rest (local visible exits & bridges, closest first)
-    const localExits = visibleNodeIds
-      .filter((id) => !seen.has(id) && nodeMeta.get(id)?.local)
+    // 5. Rest (all visible exits & bridges, closest first)
+    const remainingNodes = visibleNodeIds
+      .filter((id) => !seen.has(id))
       .sort((a, b) => (hops.get(a) ?? 99) - (hops.get(b) ?? 99));
-    for (const ex of localExits) push(ex);
+    for (const ex of remainingNodes) push(ex);
 
     return placeLabels(ordered, segments, screenNodes, px);
   }, [visibleConns, visibleNodeIds, layout.pos, layout.exitParent, graph, nodeMeta, collapsedHubs, selected?.id, hoveredNodeId, hops, px, view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -727,21 +713,18 @@ export function RoadGraph({
             const b = layout.pos.get(c.to)!;
             const isStaticBrec = c.id < 0;
             const isHubEdge = graph.roles.get(c.from) === 'hub' && graph.roles.get(c.to) === 'hub';
-            const metaA = nodeMeta.get(c.from);
-            const metaB = nodeMeta.get(c.to);
             const isHighlighted =
               c.id === hoveredConnId ||
               routeConnIds.has(c.id) ||
               (hoveredNodeId !== null && (c.from === hoveredNodeId || c.to === hoveredNodeId || realZoneId(c.to) === hoveredNodeId));
-            const dimmed = !isHighlighted && Boolean(metaA?.dimmed && metaB?.dimmed);
             const vis = isStaticBrec
               ? {
                   stroke: '#6fd0d8',
-                  opacity: isHighlighted ? 1 : dimmed ? 0.28 : 0.88,
+                  opacity: isHighlighted ? 1 : 0.88,
                   widthPx: isHighlighted ? 4.2 : 2.8,
                   dash: '7 5',
                 }
-              : getEdgeVisual(c, now, { isHubEdge, dimmed, highlighted: isHighlighted });
+              : getEdgeVisual(c, now, { isHubEdge, highlighted: isHighlighted });
             return (
               <g
                 key={c.id}
@@ -803,7 +786,7 @@ export function RoadGraph({
                 data-zone-id={rid}
                 data-role={meta.role}
                 data-road-type={isRoyalRedHub ? 'RR' : isRoyalHub ? 'R' : isStaticBrecilienNode(id) ? 'BRECILIEN' : undefined}
-                className={`rnode ${meta.role} ${meta.dimmed ? 'dim' : ''} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''}`}
+                className={`rnode ${meta.role} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''}`}
                 transform={`translate(${p.x},${p.y})`}
                 onPointerEnter={() => { onHoverConn(null); onHoverNode(isStaticBrecilienNode(id) ? id : rid); }}
                 onPointerLeave={() => onHoverNode(null)}
@@ -814,7 +797,7 @@ export function RoadGraph({
                 }}
               >
                 <circle className="hit" r={Math.max(12, meta.radiusPx + 6) / ppu} />
-                {isHome && <HomeRing r={rMap * 2.4} width={rMap * 0.38} opacity={meta.dimmed ? 0.55 : 1} />}
+                {isHome && <HomeRing r={rMap * 2.4} width={rMap * 0.38} opacity={1} />}
                 {meta.role === 'hub' ? (
                   <>
                     {(isSelected || isHighlighted || isOnRoute) && (
@@ -843,14 +826,14 @@ export function RoadGraph({
                     {isRoyalHub ? (
                       <RoyalRoadGlyph
                         r={rMap * 1.38}
-                        opacity={meta.dimmed ? 0.38 : 0.98}
+                        opacity={0.98}
                         stroke={isCurrent ? '#4f9cf9' : '#14161a'}
                         strokeWidth={isCurrent ? 2.4 : 1.6}
                       />
                     ) : isRoyalRedHub ? (
                       <BlackMarketRoadGlyph
                         r={rMap * 1.38}
-                        opacity={meta.dimmed ? 0.38 : 0.98}
+                        opacity={0.98}
                         stroke={isCurrent ? '#4f9cf9' : '#ef5350'}
                         strokeWidth={isCurrent ? 2.6 : 2.1}
                       />
@@ -862,13 +845,13 @@ export function RoadGraph({
                         height={rMap * 2}
                         rx={rMap * 0.35}
                         fill={hubFill}
-                        fillOpacity={meta.dimmed ? 0.32 : 0.96}
+                        fillOpacity={0.96}
                         stroke={isCurrent ? '#4f9cf9' : '#14161a'}
                         strokeWidth={isCurrent ? 2.6 : 1.6}
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
-                    {isPinned && !meta.dimmed && !isRoyalHub && !isRoyalRedHub && (
+                    {isPinned && !isRoyalHub && !isRoyalRedHub && (
                       <circle r={rMap * 0.28} fill="#14161a" />
                     )}
                   </>
@@ -883,7 +866,7 @@ export function RoadGraph({
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
-                    <CityGlyph city={city} r={rMap * 1.45} opacity={meta.dimmed ? 0.5 : 1} />
+                    <CityGlyph city={city} r={rMap * 1.45} opacity={1} />
                   </>
                 ) : (
                   <>
@@ -899,7 +882,7 @@ export function RoadGraph({
                     <circle
                       r={rMap}
                       fill={WORLD_FILL[z.color] ?? '#94a3b8'}
-                      fillOpacity={meta.dimmed ? 0.32 : 0.96}
+                      fillOpacity={0.96}
                       stroke={isCurrent ? '#4f9cf9' : '#14161a'}
                       strokeWidth={isCurrent ? 2.6 : 1.6}
                       vectorEffect="non-scaling-stroke"
