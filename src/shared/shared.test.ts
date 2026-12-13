@@ -75,7 +75,9 @@ describe('parseLine', () => {
   });
   it('takes an explicit size', () => expect(parseLine(`${words} 4:12 20`).size).toBe(20));
   it('takes gold and blue by name', () => {
-    expect(parseLine(`${words} 4:12 g`)).toMatchObject({ size: 20, error: undefined });
+    const g = parseLine(`${words} 4:12 g`);
+    expect(g.size).toBe(20);
+    expect(g.error).toBeUndefined();
     expect(parseLine(`${words} 4:12 gold`).size).toBe(20);
     expect(parseLine(`${words} 4:12 blue`).size).toBe(7);
   });
