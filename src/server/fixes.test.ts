@@ -31,6 +31,23 @@ describe('daily Royal bonus', () => {
     const royal = db.upsert('main', 'u3', { from: 'TNL-002', to: '3220', size: 7, minutesLeft: 60 }, day2 + 2000);
     expect(royal).toMatchObject({ royalBonus: true, silverEarned: 510_000 });
   });
+
+  it('pays no bonus for a red Royal zone and leaves the day open for a later blue/yellow link', () => {
+    const db = openDb(':memory:');
+    users(db, 'u1', 'u2');
+    const day1 = Date.UTC(2026, 11, 13, 22, 0, 0);
+
+    db.upsert('main', 'u1', { from: 'TNL-183', to: 'TNL-001', size: 7, minutesLeft: 600 }, day1);
+    // HO-linked portal to a red Royal zone (2009 = Astolat): only the normal 10k connection silver, no 500k bonus...
+    const red = db.upsert('main', 'u1', { from: 'TNL-001', to: '2009', size: 7, minutesLeft: 600 }, day1 + 1000);
+    expect(red).toMatchObject({ royalBonus: false, silverEarned: 10_000 });
+    // ...and the daily bonus is still unclaimed.
+    expect(db.rewardsStatus('main', 'u1', day1 + 1000).royalClaimedBy).toBeNull();
+
+    // A same-day link to a yellow Royal zone by another user still wins the 500k bonus.
+    const yellow = db.upsert('main', 'u2', { from: 'TNL-001', to: '3220', size: 7, minutesLeft: 600 }, day1 + 2000);
+    expect(yellow).toMatchObject({ royalBonus: true, silverEarned: 510_000 });
+  });
 });
 
 describe('deleting your own portal', () => {

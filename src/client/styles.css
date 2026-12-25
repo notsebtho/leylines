@@ -521,3 +521,8 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 }
 .quick-add-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
 .quick-add-head button { padding: 2px 7px; min-height: 26px; font-size: 13px; }
+
+/* Samsung Internet's forced dark mode turns dark text strokes white, hiding the label. Draw the outline with an
+   SVG filter (index.html) there instead: it has no CSS colour for the browser to invert. */
+.samsung .node-label { stroke: none; filter: url(#label-halo); }
+.samsung .compass-label { stroke: none; filter: url(#compass-halo); }

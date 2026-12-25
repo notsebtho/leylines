@@ -454,7 +454,7 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     expect(db.rewardsStatus('main', 'u2', day1 + 150_000).myBalance).toBe(520_000);
 
     // Next UTC day resets both the 250k daily cap and the daily Royal bonus!
-    const nextDayRoyal = db.upsert('main', 'u1', { from: 'TNL-183', to: '2009', size: 7, minutesLeft: 240 }, day2);
+    const nextDayRoyal = db.upsert('main', 'u1', { from: 'TNL-183', to: '3220', size: 7, minutesLeft: 240 }, day2);
     expect(nextDayRoyal.royalBonus).toBe(true);
     expect(nextDayRoyal.silverEarned).toBe(510_000);
     expect(db.rewardsStatus('main', 'u1', day2).myBalance).toBe(760_000);
