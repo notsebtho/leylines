@@ -47,8 +47,8 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
 - **Contribution stats**: every change is logged. Per member: added, fixed (when a timer changes by
   at least 2 min or the size changes), used in others' routes, and accuracy (entries flagged "Wrong").
 - **Silver rewards** (optional, off for new maps): admins set them under Admin → Reward settings. Choose the
-  silver per new connection, a daily limit per member, and a daily bonus for the first person to link your
-  home zone to a Royal zone (blue, yellow and/or red). Leylines only tracks what each member is owed; admins pay
+  silver per new connection, a daily limit per member, and a daily bonus for the first person to link the
+  map's default home to a Royal zone (blue, yellow and/or red). Leylines only tracks what each member is owed; admins pay
   in game and record it. Turning rewards off keeps existing balances so they can still be paid out.
 - **Zone panel**: tap any zone. Roads zones show a layout drawn from the game's own zone files (portal
   spots, hideout plots, camps, bosses, dungeons, resource spots), plus resources and mobs by tier.

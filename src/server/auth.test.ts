@@ -390,14 +390,13 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     expect(apiRes.silverEarned).toBe(0);
     expect(db.stats('main', 0).find((s) => s.userId === 'api')).toBeUndefined();
 
-    // Even if map/user home is set elsewhere, rewards stay strictly anchored to Sectun-Qinsom (TNL-183)
-    db.setHome('main', 'TNL-100');
+    // A member's personal home doesn't move the bonus; it's measured from the map's default home (TNL-183 unless set)
     db.setUserHome('u1', 'TNL-100');
 
     // Any new portal earns 10k, even one nowhere near Sectun-Qinsom (TNL-183)
     const disconn = db.upsert('main', 'u1', { from: 'TNL-100', to: 'TNL-101', size: 7, minutesLeft: 240 }, day1);
     expect(disconn.silverEarned).toBe(10_000);
-    expect(db.rewardsStatus('main', 'u1', day1).settings.homeZoneId).toBe('TNL-183');
+    expect(db.rewardsStatus('main', 'u1', day1).homeZoneId).toBe('TNL-183');
 
     // Each portal is paid once, to its own mapper, when it's entered (no extra pay when a chain gets linked later)
     const bridge = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-100', size: 7, minutesLeft: 240 }, day1);

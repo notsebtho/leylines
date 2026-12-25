@@ -4,6 +4,7 @@ import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, Loca
 import { LOCALES } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
 import { DEFAULT_REWARD_SETTINGS, validateRewardSettings, type RewardSettings } from '../shared/rewards';
+import { DEFAULT_HOME_ID } from '../shared/reachability';
 import { isRoyalZoneOf, zoneById } from '../shared/zones';
 
 export function utcDay(ms = Date.now()): string {
@@ -281,8 +282,13 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     const raw = (rewardSettingsStmt.get(mapId) as { reward_settings: string | null } | undefined)?.reward_settings;
     if (!raw) return DEFAULT_REWARD_SETTINGS;
     const res = validateRewardSettings(JSON.parse(raw));
-    // e.g. the home zone was removed by a game patch: stop paying until an admin saves valid rules again
+    // Unreadable rules: stop paying until an admin saves valid ones again
     return 'settings' in res ? res.settings : DEFAULT_REWARD_SETTINGS;
+  };
+  const defaultHomeStmt = db.prepare(`select default_home from maps where id=?`);
+  const defaultHomeOf = (mapId: string): string => {
+    const home = (defaultHomeStmt.get(mapId) as { default_home: string | null } | undefined)?.default_home;
+    return home && zoneById.has(home) ? home : DEFAULT_HOME_ID;
   };
   const revokeSilverFor = db.prepare(`update silver_ledger set revoked_at=? where map_id=? and connection_id=? and revoked_at is null`);
 
@@ -475,7 +481,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
      * Add a connection, or fix it if the same pair is already mapped with a different timer (> ~1 min) or size.
      * Re-entering an unchanged portal does not earn stats credit.
      * If the map has rewards on (see RewardSettings), every newly added connection earns silver up to a daily limit,
-     * wherever it is, and the first person each UTC day whose portal links the reward home zone to a Royal zone of
+     * wherever it is, and the first person each UTC day whose portal links the map's default home to a Royal zone of
      * the chosen colors earns a separate bonus.
      */
     upsert(
@@ -503,7 +509,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
           let royalBonus = false;
           const rewards = rewardSettingsOf(mapId);
           if (user !== 'api' && rewards.enabled) {
-            const hoZoneId = rewards.homeZoneId;
+            const hoZoneId = defaultHomeOf(mapId);
             const liveRows = db
               .prepare(`select id, from_zone, to_zone, created_by from connections where map_id=? and deleted_at is null and size in (7, 20) and expires_at>? order by id asc`)
               .all(mapId, now) as { id: number; from_zone: string; to_zone: string; created_by: string }[];
@@ -762,6 +768,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       return {
         dayUtc: day,
         settings: rewardSettingsOf(mapId),
+        homeZoneId: defaultHomeOf(mapId),
         myBalance,
         myTodayConnectionSilver,
         royalClaimedBy: royal

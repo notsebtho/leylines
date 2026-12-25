@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { ROYAL_COLORS, type RewardSettings, type RoyalColor } from '../shared/rewards';
-import { zoneById, type Zone } from '../shared/zones';
+import { DEFAULT_HOME_ID } from '../shared/reachability';
+import { zoneById } from '../shared/zones';
 import { parseSilverInput } from '../shared/parse';
 import { api } from './api';
 import { useI18n, type I18nKey } from './i18n';
-import { ZonePicker } from './ZonePicker';
 
 export const ROYAL_COLOR_KEYS: Record<RoyalColor, I18nKey> = {
   blue: 'royalColorBlue', yellow: 'royalColorYellow', red: 'royalColorRed',
@@ -15,14 +15,20 @@ const toField = (n: number | null) => (n ? n.toLocaleString('en-US') : '');
 /** Blank or 0 = 0; null = not a valid amount. */
 const fromField = (s: string) => (/^\s*0*\s*$/.test(s) ? 0 : parseSilverInput(s));
 
-export function RewardSettingsForm({ settings, onSaved }: { settings: RewardSettings; onSaved: (s: RewardSettings) => void }) {
+interface Props {
+  settings: RewardSettings;
+  /** The map's default home, or null for the built-in one. */
+  home: string | null;
+  onSaved: (s: RewardSettings) => void;
+}
+
+export function RewardSettingsForm({ settings, home, onSaved }: Props) {
   const { t } = useI18n();
   const [enabled, setEnabled] = useState(settings.enabled);
   const [reward, setReward] = useState(toField(settings.connectionReward));
   const [cap, setCap] = useState(toField(settings.dailyCap));
   const [bonus, setBonus] = useState(toField(settings.royalBonus));
   const [colors, setColors] = useState<RoyalColor[]>(settings.royalColors);
-  const [home, setHome] = useState<Zone | null>(zoneById.get(settings.homeZoneId) ?? null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -32,17 +38,16 @@ export function RewardSettingsForm({ settings, onSaved }: { settings: RewardSett
   const problem =
     connectionReward === null || dailyCap === null || royalBonus === null ? t('rewardsBadAmount')
       : royalBonus > 0 && colors.length === 0 ? t('rewardsNeedColor')
-        : !home ? t('rewardsNeedHome')
-          : null;
+        : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (problem || connectionReward === null || dailyCap === null || royalBonus === null || !home) return;
+    if (problem || connectionReward === null || dailyCap === null || royalBonus === null) return;
     setBusy(true);
     setStatus(null);
     try {
       const res = await api.saveRewardSettings({
-        enabled, connectionReward, dailyCap: dailyCap || null, royalBonus, royalColors: colors, homeZoneId: home.id,
+        enabled, connectionReward, dailyCap: dailyCap || null, royalBonus, royalColors: colors,
       });
       onSaved(res.settings);
       setStatus({ ok: true, text: t('rewardsSaved') });
@@ -87,7 +92,7 @@ export function RewardSettingsForm({ settings, onSaved }: { settings: RewardSett
                 </label>
               ))}
             </div>
-            <ZonePicker label={t('rewardHomeZone')} value={home} onChange={(z) => { setHome(z); setStatus(null); }} />
+            <p className="muted small">{t('rewardHomeNote', { name: (zoneById.get(home ?? '') ?? zoneById.get(DEFAULT_HOME_ID))?.name ?? '' })}</p>
           </>
         )}
         <p className="muted small">{t('rewardsHelp')}</p>

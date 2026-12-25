@@ -23,7 +23,7 @@ export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustM
   }, [loadStats]);
 
   const rules = rewards?.settings;
-  const hoName = (rules && zoneById.get(rules.homeZoneId)?.name) || '';
+  const hoName = (rewards && zoneById.get(rewards.homeZoneId)?.name) || '';
   const capPct = rewards && rules?.dailyCap ? Math.min(100, Math.round((rewards.myTodayConnectionSilver / rules.dailyCap) * 100)) : 0;
   const claimed = rewards?.royalClaimedBy;
   const royalZones = rules

@@ -169,7 +169,7 @@ export function AdminPanel({ initialMemberId, onFlagsChange, mapHome, onMapHomeC
 
       <MapHomeForm home={mapHome} onSaved={onMapHomeChange} />
 
-      {rewards && <RewardSettingsForm settings={rewards} onSaved={setRewards} />}
+      {rewards && <RewardSettingsForm settings={rewards} home={mapHome} onSaved={setRewards} />}
 
       {showSilver && <section className="admin-silver">
         <h3>{t('adjustSilver')}</h3>

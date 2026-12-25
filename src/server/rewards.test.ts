@@ -33,7 +33,7 @@ describe('reward settings', () => {
       raw.close();
       const upgraded = openDb(file);
       expect(upgraded.rewardsStatus('main', 'u1').settings).toEqual({
-        enabled: true, connectionReward: 10_000, dailyCap: 250_000, royalBonus: 500_000, royalColors: ['blue', 'yellow'], homeZoneId: 'TNL-183',
+        enabled: true, connectionReward: 10_000, dailyCap: 250_000, royalBonus: 500_000, royalColors: ['blue', 'yellow']
       });
       upgraded.setRewardSettings('main', { ...DEFAULT_REWARD_SETTINGS, enabled: false });
       expect(openDb(file).rewardsStatus('main', 'u1').settings.enabled).toBe(false);
@@ -51,8 +51,10 @@ describe('reward settings', () => {
     expect(add('TNL-001', 'TNL-005').silverEarned).toBe(4_000);
   });
 
-  it('measures the bonus from the chosen home zone, for the chosen colors', () => {
-    const { add } = setup({ connectionReward: 0, royalBonus: 70_000, royalColors: ['red'], homeZoneId: 'TNL-100' });
+  it('measures the bonus from the default home of the map, for the chosen colors', () => {
+    const { db, add } = setup({ connectionReward: 0, royalBonus: 70_000, royalColors: ['red'] });
+    db.setHome('main', 'TNL-100');
+    expect(db.rewardsStatus('main', 'u1').homeZoneId).toBe('TNL-100');
     expect(add('TNL-183', '2009')).toMatchObject({ silverEarned: 0, royalBonus: false }); // red, but not from this home
     expect(add('TNL-100', '3220')).toMatchObject({ silverEarned: 0, royalBonus: false }); // yellow
     expect(add('TNL-100', '3201')).toMatchObject({ silverEarned: 70_000, royalBonus: true }); // red
@@ -60,7 +62,9 @@ describe('reward settings', () => {
 
   it('pays no bonus when the bonus is 0, and does not count the home zone itself', () => {
     expect(setup({ royalBonus: 0 }).add('TNL-183', '3249')).toMatchObject({ silverEarned: 10_000, royalBonus: false });
-    expect(setup({ homeZoneId: '3220' }).add('3220', 'TNL-001')).toMatchObject({ silverEarned: 10_000, royalBonus: false });
+    const { db, add } = setup();
+    db.setHome('main', '3220');
+    expect(add('3220', 'TNL-001')).toMatchObject({ silverEarned: 10_000, royalBonus: false });
   });
 
   it('keeps earned silver payable after rewards are turned off', () => {
@@ -77,7 +81,7 @@ describe('reward settings', () => {
     expect(validateRewardSettings({ ...ok, royalColors: ['red', 'blue', 'blue'], extra: 1 })).toEqual({ settings: { ...ok, royalColors: ['blue', 'red'] } });
     for (const bad of [
       null, {}, { ...ok, enabled: 'yes' }, { ...ok, connectionReward: -1 }, { ...ok, connectionReward: 1.5 }, { ...ok, connectionReward: '10' },
-      { ...ok, dailyCap: 0 }, { ...ok, royalBonus: 2e9 }, { ...ok, royalColors: ['black'] }, { ...ok, royalColors: [] }, { ...ok, homeZoneId: 'nope' },
+      { ...ok, dailyCap: 0 }, { ...ok, royalBonus: 2e9 }, { ...ok, royalColors: ['black'] }, { ...ok, royalColors: [] },
     ]) expect(validateRewardSettings(bad)).toHaveProperty('error');
   });
 });

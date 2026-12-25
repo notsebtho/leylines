@@ -1,6 +1,3 @@
-import { DEFAULT_HOME_ID } from './reachability';
-import { zoneById } from './zones';
-
 export const ROYAL_COLORS = ['blue', 'yellow', 'red'] as const;
 export type RoyalColor = (typeof ROYAL_COLORS)[number];
 
@@ -11,11 +8,10 @@ export interface RewardSettings {
   connectionReward: number;
   /** Most connection silver one member can earn per UTC day; null = no limit. */
   dailyCap: number | null;
-  /** Silver for the first link of the UTC day between homeZoneId and a Royal zone; 0 = none. */
+  /** Silver for the first link of the UTC day between the map's default home and a Royal zone; 0 = none. */
   royalBonus: number;
   /** Royal zone colors that win the bonus. */
   royalColors: RoyalColor[];
-  homeZoneId: string;
 }
 
 /** Starting point for a new map: off, with example amounts ready for an admin to turn on. */
@@ -25,7 +21,6 @@ export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
   dailyCap: 250_000,
   royalBonus: 500_000,
   royalColors: ['blue', 'yellow'],
-  homeZoneId: DEFAULT_HOME_ID,
 };
 
 export const MAX_REWARD = 1_000_000_000;
@@ -45,7 +40,6 @@ export function validateRewardSettings(input: unknown): { settings: RewardSettin
     return { error: 'Royal zone colors must be blue, yellow or red' };
   }
   if (s.royalBonus > 0 && colors.length === 0) return { error: 'Pick at least one zone color for the Royal bonus' };
-  if (typeof s.homeZoneId !== 'string' || !zoneById.has(s.homeZoneId)) return { error: 'Pick a valid home zone' };
   return {
     settings: {
       enabled: s.enabled,
@@ -53,7 +47,6 @@ export function validateRewardSettings(input: unknown): { settings: RewardSettin
       dailyCap: s.dailyCap,
       royalBonus: s.royalBonus,
       royalColors: ROYAL_COLORS.filter((c) => colors.includes(c)),
-      homeZoneId: s.homeZoneId,
     },
   };
 }

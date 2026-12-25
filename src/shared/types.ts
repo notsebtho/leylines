@@ -59,6 +59,8 @@ export interface MemberStats {
 export interface RewardsStatus {
   dayUtc: string;
   settings: RewardSettings;
+  /** The map's default home, which the Royal bonus is measured from. */
+  homeZoneId: string;
   myBalance: number;
   myTodayConnectionSilver: number;
   royalClaimedBy: { userId: string; user: string; zoneName: string | null; amount: number; at: number } | null;
