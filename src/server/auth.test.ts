@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAuth, evaluateAccess, loadAuthConfig, parseCookies } from './auth';
+import { DEFAULT_REWARD_SETTINGS } from '../shared/rewards';
 import { openDb, type UserRecord } from './db';
 
 const baseUser = (overrides: Partial<UserRecord> = {}): UserRecord => ({
@@ -376,6 +377,7 @@ describe('shared zone notes', () => {
 describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
   it('excludes api from leaderboard, awards 10k per new connection up to 250k/UTC day, and 500k daily Royal bonus separately', () => {
     const db = openDb(':memory:');
+    db.setRewardSettings('main', { ...DEFAULT_REWARD_SETTINGS, enabled: true });
     db.upsertUser({ id: 'u1', username: 'alice', discordName: 'Alice', avatar: null, guilds: ['g1'], roles: [] });
     db.upsertUser({ id: 'u2', username: 'bob', discordName: 'Bob', avatar: null, guilds: ['g1'], roles: [] });
     db.upsertUser({ id: 'adm', username: 'admin', discordName: 'Officer', avatar: null, guilds: ['g1'], roles: [] });
@@ -395,7 +397,7 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     // Any new portal earns 10k, even one nowhere near Sectun-Qinsom (TNL-183)
     const disconn = db.upsert('main', 'u1', { from: 'TNL-100', to: 'TNL-101', size: 7, minutesLeft: 240 }, day1);
     expect(disconn.silverEarned).toBe(10_000);
-    expect(db.rewardsStatus('main', 'u1', day1).hoZoneId).toBe('TNL-183');
+    expect(db.rewardsStatus('main', 'u1', day1).settings.homeZoneId).toBe('TNL-183');
 
     // Each portal is paid once, to its own mapper, when it's entered (no extra pay when a chain gets linked later)
     const bridge = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-100', size: 7, minutesLeft: 240 }, day1);
@@ -434,7 +436,7 @@ describe('silver rewards, daily caps, Royal bonus, and <api> exclusion', () => {
     expect(db.rewardsStatus('main', 'u1', day1 + 120_000)).toMatchObject({
       myBalance: 750_000,
       myTodayConnectionSilver: 250_000,
-      royalClaimedBy: { userId: 'u1', user: 'Alice', zoneName: 'Bellever Tor' },
+      royalClaimedBy: { userId: 'u1', user: 'Alice', zoneName: 'Bellever Tor', amount: 500_000 },
     });
 
     // Second Royal connection on the same UTC day by Bob does NOT get the 500k bonus (only 10k connection silver)

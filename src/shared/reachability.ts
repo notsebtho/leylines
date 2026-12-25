@@ -1,7 +1,7 @@
 import { zoneById } from './zones';
 import type { Connection } from './types';
 
-/** Default home zone when the user has not set a personal home (Sectun-Qinsom). */
+/** Built-in home zone, used when neither the member nor the map's admins have set one (Sectun-Qinsom). */
 export const DEFAULT_HOME_ID = 'TNL-183';
 
 export interface HomeReachability {

@@ -3,13 +3,8 @@ import crypto from 'node:crypto';
 import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote, ZoneTag, ZoneTagKind } from '../shared/types';
 import { LOCALES } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
-import { DEFAULT_HOME_ID } from '../shared/reachability';
-import { isRoyalBonusZone, zoneById } from '../shared/zones';
-
-export const REWARD_HO_ZONE_ID = DEFAULT_HOME_ID; // Sectun-Qinsom (TNL-183)
-export const CONNECTION_SILVER = 10_000;
-export const DAILY_CONNECTION_CAP = 250_000;
-export const ROYAL_DAILY_BONUS = 500_000;
+import { DEFAULT_REWARD_SETTINGS, validateRewardSettings, type RewardSettings } from '../shared/rewards';
+import { isRoyalZoneOf, zoneById } from '../shared/zones';
 
 export function utcDay(ms = Date.now()): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -164,9 +159,18 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       `);
     })();
   }
-  // added after the first version: guild home (a Roads hideout zone, usually)
-  if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'home_zone')) {
-    db.exec(`alter table maps add column home_zone text`);
+  // Default home for members who haven't picked their own (null = DEFAULT_HOME_ID). Older databases also have an unused
+  // home_zone column from before homes were per-user; its value may be stale, so it isn't read.
+  if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'default_home')) {
+    db.exec(`alter table maps add column default_home text`);
+  }
+  // Reward rules used to be fixed and always on. Maps from before this column keep those rules; new maps start with
+  // rewards off (null = DEFAULT_REWARD_SETTINGS).
+  if (!(db.prepare(`pragma table_info(maps)`).all() as any[]).some((c) => c.name === 'reward_settings')) {
+    db.transaction(() => {
+      db.exec(`alter table maps add column reward_settings text`);
+      db.prepare(`update maps set reward_settings=?`).run(JSON.stringify({ ...DEFAULT_REWARD_SETTINGS, enabled: true }));
+    })();
   }
   const userCols = db.prepare(`pragma table_info(users)`).all() as any[];
   if (!userCols.some((c) => c.name === 'portal_bind')) {
@@ -272,6 +276,14 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
   // (an approved "wrong" flag), the member owes it back and new rewards fill that first.
   const balanceStmt = db.prepare(`select coalesce(sum(amount), 0) bal from silver_ledger where map_id=? and user_id=? and revoked_at is null`);
   const balanceOf = (mapId: string, userId: string): number => (balanceStmt.get(mapId, userId) as { bal: number }).bal;
+  const rewardSettingsStmt = db.prepare(`select reward_settings from maps where id=?`);
+  const rewardSettingsOf = (mapId: string): RewardSettings => {
+    const raw = (rewardSettingsStmt.get(mapId) as { reward_settings: string | null } | undefined)?.reward_settings;
+    if (!raw) return DEFAULT_REWARD_SETTINGS;
+    const res = validateRewardSettings(JSON.parse(raw));
+    // e.g. the home zone was removed by a game patch: stop paying until an admin saves valid rules again
+    return 'settings' in res ? res.settings : DEFAULT_REWARD_SETTINGS;
+  };
   const revokeSilverFor = db.prepare(`update silver_ledger set revoked_at=? where map_id=? and connection_id=? and revoked_at is null`);
 
   const logEvent = db.prepare(
@@ -434,11 +446,14 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     },
 
     getMap(mapId: string) {
-      const m = db.prepare(`select id, name, home_zone from maps where id=?`).get(mapId) as any;
-      return m ? { id: m.id as string, name: m.name as string, home: (m.home_zone as string | null) ?? null } : null;
+      const m = db.prepare(`select id, name, default_home from maps where id=?`).get(mapId) as any;
+      return m ? { id: m.id as string, name: m.name as string, home: (m.default_home as string | null) ?? null } : null;
     },
     setHome(mapId: string, zone: string | null) {
-      db.prepare(`update maps set home_zone=? where id=?`).run(zone, mapId);
+      db.prepare(`update maps set default_home=? where id=?`).run(zone, mapId);
+    },
+    setRewardSettings(mapId: string, settings: RewardSettings) {
+      db.prepare(`update maps set reward_settings=? where id=?`).run(JSON.stringify(settings), mapId);
     },
 
     legacySizeTwo(mapId?: string): { id: number; mapId: string; from: string; to: string; expiresAt: number }[] {
@@ -459,8 +474,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
     /**
      * Add a connection, or fix it if the same pair is already mapped with a different timer (> ~1 min) or size.
      * Re-entering an unchanged portal does not earn stats credit.
-     * Every newly added connection earns 10,000 silver (up to 250k/UTC day per user), wherever it is.
-     * The first person each UTC day whose portal links Sectun-Qinsom to a blue or yellow Royal zone earns a separate 500k bonus.
+     * If the map has rewards on (see RewardSettings), every newly added connection earns silver up to a daily limit,
+     * wherever it is, and the first person each UTC day whose portal links the reward home zone to a Royal zone of
+     * the chosen colors earns a separate bonus.
      */
     upsert(
       mapId: string,
@@ -485,8 +501,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
           let silverEarned = 0;
           let royalBonus = false;
-          if (user !== 'api') {
-            const hoZoneId = REWARD_HO_ZONE_ID;
+          const rewards = rewardSettingsOf(mapId);
+          if (user !== 'api' && rewards.enabled) {
+            const hoZoneId = rewards.homeZoneId;
             const liveRows = db
               .prepare(`select id, from_zone, to_zone, created_by from connections where map_id=? and deleted_at is null and size in (7, 20) and expires_at>? order by id asc`)
               .all(mapId, now) as { id: number; from_zone: string; to_zone: string; created_by: string }[];
@@ -514,7 +531,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
             const reachable = reachFromHo(liveRows);
 
             const day = utcDay(now);
-            // 10k for every new portal, wherever it is, up to 250k per member per UTC day.
+            // Pay for every new portal, wherever it is, up to the daily limit per member per UTC day.
             // No reward if the same pair was already rewarded and that portal hasn't expired yet (delete-and-readd farming).
             const pairAlreadyRewarded = db
               .prepare(
@@ -535,18 +552,19 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
                   .prepare(`select coalesce(sum(amount), 0) total from silver_ledger where map_id=? and user_id=? and kind='connection' and day_utc=? and revoked_at is null`)
                   .get(mapId, user, day) as { total: number }
               ).total;
-              const award = Math.min(CONNECTION_SILVER, Math.max(0, DAILY_CONNECTION_CAP - earnedToday));
+              const award = Math.min(rewards.connectionReward, Math.max(0, (rewards.dailyCap ?? Infinity) - earnedToday));
               if (award > 0) {
                 insertLedger.run(mapId, user, 'connection', award, connId, day, null, now);
                 silverEarned += award;
               }
             }
 
-            if (reachable.size > 0) {
-              // Daily 500k Royal bonus (separate from 250k/day cap): first person each UTC day whose portal makes a
-              // blue or yellow Royal zone reachable from HO that wasn't before. A link that already existed doesn't count.
+            if (rewards.royalBonus > 0 && reachable.size > 0) {
+              // Daily Royal bonus (separate from the daily limit): first person each UTC day whose portal makes a Royal
+              // zone of a chosen color reachable from HO that wasn't before. A link that already existed doesn't count.
               const reachableBefore = reachFromHo(liveRows.filter((r) => r.id !== connId));
-              const newlyLinked = (z: string) => reachable.has(z) && !reachableBefore.has(z) && isRoyalBonusZone(z);
+              const newlyLinked = (z: string) =>
+                z !== hoZoneId && reachable.has(z) && !reachableBefore.has(z) && isRoyalZoneOf(z, rewards.royalColors);
               let royalZoneId: string | null = newlyLinked(c.from) ? c.from : newlyLinked(c.to) ? c.to : null;
               if (!royalZoneId) {
                 for (const nid of reachable) {
@@ -559,8 +577,8 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
                   .get(mapId, day);
                 if (!alreadyClaimed) {
                   const royalName = zoneById.get(royalZoneId)?.name ?? royalZoneId;
-                  insertLedger.run(mapId, user, 'royal_daily', ROYAL_DAILY_BONUS, connId, day, royalName, now);
-                  silverEarned += ROYAL_DAILY_BONUS;
+                  insertLedger.run(mapId, user, 'royal_daily', rewards.royalBonus, connId, day, royalName, now);
+                  silverEarned += rewards.royalBonus;
                   royalBonus = true;
                 }
               }
@@ -723,7 +741,6 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
     rewardsStatus(mapId: string, userId: string, now = Date.now()): RewardsStatus {
       const day = utcDay(now);
-      const hoZoneId = REWARD_HO_ZONE_ID;
       const myBalance = balanceOf(mapId, userId);
       const myTodayConnectionSilver = (
         db
@@ -735,7 +752,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
       ).total as number;
       const royal = db
         .prepare(
-          `select s.user_id, coalesce(u.discord_name, s.user_id) user_name, s.note, s.created_at
+          `select s.user_id, coalesce(u.discord_name, s.user_id) user_name, s.note, s.amount, s.created_at
            from silver_ledger s
            left join users u on u.id = s.user_id
            where s.map_id=? and s.kind='royal_daily' and s.day_utc=? and s.revoked_at is null
@@ -744,14 +761,11 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
         .get(mapId, day) as any;
       return {
         dayUtc: day,
-        hoZoneId,
-        connectionReward: CONNECTION_SILVER,
-        dailyCap: DAILY_CONNECTION_CAP,
-        royalBonus: ROYAL_DAILY_BONUS,
+        settings: rewardSettingsOf(mapId),
         myBalance,
         myTodayConnectionSilver,
         royalClaimedBy: royal
-          ? { userId: royal.user_id, user: royal.user_name, zoneName: royal.note ?? null, at: royal.created_at }
+          ? { userId: royal.user_id, user: royal.user_name, zoneName: royal.note ?? null, amount: royal.amount, at: royal.created_at }
           : null,
       };
     },

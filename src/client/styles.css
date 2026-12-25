@@ -132,12 +132,14 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .pay-btn { margin-left: 4px; padding: 1px 5px; min-height: 22px; font-size: 11px; }
 .admin-panel { display: flex; flex-direction: column; gap: 2px; }
 .admin-silver {
-  margin-top: 0; padding: 12px; background: var(--bg);
+  margin-top: 0; margin-bottom: 12px; padding: 12px; background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 12px;
 }
 .admin-silver h3 { margin: 0; }
 .admin-silver-form { display: flex; flex-direction: column; gap: 8px; }
-.admin-silver-form input {
+.reward-colors { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; }
+.reward-colors > span:first-child { flex-basis: 100%; }
+.admin-silver-form input:not([type=checkbox]) {
   width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-height: 38px; font-size: 13.5px;
 }
 .admin-silver-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }

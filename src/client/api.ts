@@ -1,3 +1,4 @@
+import type { RewardSettings } from '../shared/rewards';
 import type { AuthStatus, AuthUser, Connection, DeleteReason, FlagReview, Locale, MemberStats, NewConnection, RewardsStatus, SilverAuditEntry, SilverMemberBalance, ZoneNote, ZoneTag, ZoneTagKind } from '../shared/types';
 
 export const MAP_ID = 'main';
@@ -8,7 +9,8 @@ export type StreamMsg =
   | { type: 'note:add'; note: ZoneNote }
   | { type: 'note:delete'; id: number; zoneId: string }
   | { type: 'tag:set'; tag: ZoneTag }
-  | { type: 'tag:clear'; zoneId: string };
+  | { type: 'tag:clear'; zoneId: string }
+  | { type: 'map:home'; home: string | null };
 
 export function getUser(): string {
   try { return localStorage.getItem('rm.user') ?? ''; } catch { return ''; }
@@ -37,6 +39,7 @@ export const api = {
     call<{ user: AuthUser }>('PUT', `/api/auth/me?map=${MAP_ID}`, patch),
   logout: () => call<{ ok: true }>('POST', '/api/auth/logout'),
   map: () => call<{ id: string; name: string; home: string | null }>('GET', `/api/maps/${MAP_ID}`),
+  saveMapHome: (home: string | null) => call<{ home: string | null }>('PUT', `/api/maps/${MAP_ID}/home`, { home }),
   list: () => call<Connection[]>('GET', `/api/maps/${MAP_ID}/connections`),
   add: (c: NewConnection) =>
     call<{ conn: Connection; result: 'added' | 'unchanged' | 'corrected'; silverEarned?: number; royalBonus?: boolean }>('POST', `/api/maps/${MAP_ID}/connections`, c),
@@ -44,6 +47,8 @@ export const api = {
   routeUsed: (ids: number[]) => call('POST', `/api/maps/${MAP_ID}/route-used`, { ids }),
   stats: (days: number) => call<MemberStats[]>('GET', `/api/maps/${MAP_ID}/stats?days=${days}`),
   rewards: () => call<RewardsStatus>('GET', `/api/maps/${MAP_ID}/rewards`),
+  saveRewardSettings: (settings: RewardSettings) =>
+    call<{ settings: RewardSettings }>('PUT', `/api/maps/${MAP_ID}/rewards/settings`, settings),
   silverAudit: (opts?: { userId?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     if (opts?.userId) qs.set('userId', opts.userId);
