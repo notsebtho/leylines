@@ -4,7 +4,7 @@ import type { AccessLevel, Connection, DeleteReason, EventKind, FlagReview, Loca
 import { LOCALES } from '../shared/types';
 import type { PortalSize } from '../shared/parse';
 import { DEFAULT_HOME_ID } from '../shared/reachability';
-import { isRoyalWorldZone, zoneById } from '../shared/zones';
+import { isRoyalBonusZone, zoneById } from '../shared/zones';
 
 export const REWARD_HO_ZONE_ID = DEFAULT_HOME_ID; // Sectun-Qinsom (TNL-183)
 export const CONNECTION_SILVER = 10_000;
@@ -460,7 +460,7 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
      * Add a connection, or fix it if the same pair is already mapped with a different timer (> ~1 min) or size.
      * Re-entering an unchanged portal does not earn stats credit.
      * Every newly added connection earns 10,000 silver (up to 250k/UTC day per user), wherever it is.
-     * The first person each UTC day whose portal links Sectun-Qinsom to a Royal Continent zone earns a separate 500k bonus.
+     * The first person each UTC day whose portal links Sectun-Qinsom to a blue or yellow Royal zone earns a separate 500k bonus.
      */
     upsert(
       mapId: string,
@@ -544,9 +544,9 @@ export function openDb(file = process.env.DB_FILE ?? 'leylines.db') {
 
             if (reachable.size > 0) {
               // Daily 500k Royal bonus (separate from 250k/day cap): first person each UTC day whose portal makes a
-              // Royal zone reachable from HO that wasn't before. A link that already existed doesn't count.
+              // blue or yellow Royal zone reachable from HO that wasn't before. A link that already existed doesn't count.
               const reachableBefore = reachFromHo(liveRows.filter((r) => r.id !== connId));
-              const newlyLinked = (z: string) => reachable.has(z) && !reachableBefore.has(z) && isRoyalWorldZone(z);
+              const newlyLinked = (z: string) => reachable.has(z) && !reachableBefore.has(z) && isRoyalBonusZone(z);
               let royalZoneId: string | null = newlyLinked(c.from) ? c.from : newlyLinked(c.to) ? c.to : null;
               if (!royalZoneId) {
                 for (const nid of reachable) {
