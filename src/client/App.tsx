@@ -107,6 +107,8 @@ export function App() {
     const saved = store.get('rm.home');
     return saved && zoneById.has(saved) ? saved : null;
   });
+  // The map's default home, set by admins. Cached so the map doesn't jump while it loads.
+  const [mapHome, setMapHomeState] = useState<string | null>(() => store.get('rm.mapHome') || null);
   const [flatView, setFlatViewState] = useState<boolean>(() => store.get('rm.flatView') === '1');
   const [showAllTimers, setShowAllTimersState] = useState<boolean>(() => store.get('rm.showAllTimers') === '1');
   const [locale, setLocaleState] = useState<Locale>(() => {
@@ -134,6 +136,7 @@ export function App() {
     if (tab !== 'add' && tab !== 'zone') setTab('zone');
   };
   const jumpToZone = (z: Zone) => { setSelected(z); if (canEdit) setFrom(z); center(z.id); };
+  const setMapHome = useCallback((id: string | null) => { setMapHomeState(id); store.set('rm.mapHome', id ?? ''); }, []);
   const saveHome = (id: string | null) => {
     const next = id && zoneById.has(id) ? id : null;
     setHome(next);
@@ -235,6 +238,7 @@ export function App() {
 
   useEffect(() => {
     if (!hasAccess) return;
+    api.map().then((m) => setMapHome(m.home)).catch(() => {});
     api.list().then(setConns).catch(() => {});
     api.notes().then(setNotes).catch(() => {});
     api.tags().then(setTags).catch(() => {});
@@ -252,6 +256,8 @@ export function App() {
         setTags((ts) => [m.tag, ...ts.filter((x) => x.zoneId !== m.tag.zoneId)]);
       } else if (m.type === 'tag:clear') {
         setTags((ts) => ts.filter((x) => x.zoneId !== m.zoneId));
+      } else if (m.type === 'map:home') {
+        setMapHome(m.home);
       } else {
         setConns((cs) => (m.type === 'delete' ? cs.filter((c) => c.id !== m.id) : [...cs.filter((c) => c.id !== m.conn.id), m.conn]));
         if (m.type === 'delete' && isAdmin) {
@@ -261,7 +267,7 @@ export function App() {
     });
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => { stop(); clearInterval(t); };
-  }, [hasAccess, isAdmin]);
+  }, [hasAccess, isAdmin, setMapHome]);
 
   const logout = async () => {
     await api.logout().catch(() => {});
@@ -450,7 +456,8 @@ export function App() {
   }
 
   const here = from ? live.filter((c) => c.from === from.id || c.to === from.id) : [];
-  const effectiveHome = home ?? DEFAULT_HOME_ID;
+  const defaultHome = mapHome && zoneById.has(mapHome) ? mapHome : DEFAULT_HOME_ID;
+  const effectiveHome = home ?? defaultHome;
   const homeZone = home ? zoneById.get(home) ?? null : null;
   const effectiveHomeZone = zoneById.get(effectiveHome) ?? null;
   const tabs: Tab[] = [
@@ -562,7 +569,7 @@ export function App() {
           />
         )}
         {activeTab === 'admin' && isAdmin && (
-          <AdminPanel initialMemberId={adminMemberId} onFlagsChange={setPendingFlags} />
+          <AdminPanel initialMemberId={adminMemberId} onFlagsChange={setPendingFlags} mapHome={mapHome} onMapHomeChange={setMapHome} />
         )}
         {activeTab === 'settings' && (
           <div className="entry">
@@ -620,7 +627,7 @@ export function App() {
                 </p>
               </>
             )}
-            <ZonePicker label={t('yourHome')} value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder={t('homeDefaultPlaceholder')} />
+            <ZonePicker label={t('yourHome')} value={homeZone} onChange={(z) => saveHome(z?.id ?? null)} placeholder={t('homeDefaultPlaceholder', { name: zoneById.get(defaultHome)?.name ?? defaultHome })} />
             <label className="check">
               <input type="checkbox" checked={showAllTimers} onChange={(e) => saveShowAllTimers(e.target.checked)} />
               {t('showAllTimers')}

@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FlagReview, SilverAuditEntry, SilverMemberBalance } from '../shared/types';
 import { zoneById } from '../shared/zones';
 import { formatSilver, parseSilverInput } from '../shared/parse';
+import type { RewardSettings } from '../shared/rewards';
 import { api } from './api';
+import { MapHomeForm } from './MapHomeForm';
+import { RewardSettingsForm } from './RewardSettingsForm';
 import { useI18n } from './i18n';
 
 type AdjustAction = 'payout' | 'add' | 'deduct';
@@ -10,13 +13,16 @@ type AdjustAction = 'payout' | 'add' | 'deduct';
 interface Props {
   initialMemberId?: string | null;
   onFlagsChange?: (count: number) => void;
+  mapHome: string | null;
+  onMapHomeChange: (home: string | null) => void;
 }
 
-export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
+export function AdminPanel({ initialMemberId, onFlagsChange, mapHome, onMapHomeChange }: Props) {
   const { t, portalLabel, formatAgo } = useI18n();
   const [flags, setFlags] = useState<FlagReview[] | null>(null);
   const [busyFlagId, setBusyFlagId] = useState<number | null>(null);
 
+  const [rewards, setRewards] = useState<RewardSettings | null>(null);
   const [members, setMembers] = useState<SilverMemberBalance[]>([]);
   const [audit, setAudit] = useState<SilverAuditEntry[]>([]);
   const [adjUserId, setAdjUserId] = useState(initialMemberId ?? '');
@@ -52,6 +58,7 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
   useEffect(() => {
     loadFlags();
     loadSilver();
+    api.rewards().then((r) => setRewards(r.settings)).catch(() => {});
   }, [loadFlags, loadSilver]);
 
   useEffect(() => {
@@ -120,6 +127,9 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
     }
   };
 
+  // With rewards off, keep the payout tools only while someone still has a balance or there is history to show
+  const showSilver = rewards?.enabled !== false || audit.length > 0 || members.some((m) => m.balance !== 0);
+
   return (
     <div className="admin-panel">
       <section className={`flag-review ${flags && flags.length > 0 ? 'has-flags' : 'empty'}`}>
@@ -157,7 +167,11 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
         )}
       </section>
 
-      <section className="admin-silver">
+      <MapHomeForm home={mapHome} onSaved={onMapHomeChange} />
+
+      {rewards && <RewardSettingsForm settings={rewards} home={mapHome} onSaved={setRewards} />}
+
+      {showSilver && <section className="admin-silver">
         <h3>{t('adjustSilver')}</h3>
         {members.length === 0 ? (
           <p className="muted small">{t('noMembersYet')}</p>
@@ -241,7 +255,7 @@ export function AdminPanel({ initialMemberId, onFlagsChange }: Props) {
             </ul>
           )}
         </div>
-      </section>
+      </section>}
     </div>
   );
 }

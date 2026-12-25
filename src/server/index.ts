@@ -7,6 +7,7 @@ import { openDb } from './db';
 import { createAuth, loadAuthConfig, ROLE_REFRESH_TTL_MS } from './auth';
 import { resolveZone, zoneById } from '../shared/zones';
 import { DEFAULT_SIZE, parseTime, SIZES, type PortalSize } from '../shared/parse';
+import { validateRewardSettings } from '../shared/rewards';
 import { ZONE_TAGS, type DeleteReason, type NewConnection, type ZoneTagKind } from '../shared/types';
 
 // Load local env files if present (real env vars take precedence when loadEnvFile skips existing keys; load .env.local then .env)
@@ -34,6 +35,16 @@ const broadcast = (mapId: string, payload: unknown) => {
 app.get<{ Params: { map: string } }>('/api/maps/:map', async (req, reply) => {
   if (!(await auth.requireMapAccess(req, reply, req.params.map, 'view'))) return;
   return db.getMap(req.params.map);
+});
+
+app.put<{ Params: { map: string }; Body: { home?: string | null } }>('/api/maps/:map/home', async (req, reply) => {
+  const { map } = req.params;
+  if (!(await auth.requireMapAccess(req, reply, map, 'admin'))) return;
+  const home = req.body?.home;
+  if (home !== null && !(typeof home === 'string' && zoneById.has(home))) return reply.code(400).send({ error: 'Pick a valid home zone' });
+  db.setHome(map, home);
+  broadcast(map, { type: 'map:home', home });
+  return { home };
 });
 
 app.get<{ Params: { map: string } }>('/api/maps/:map/connections', async (req, reply) => {
@@ -277,6 +288,14 @@ app.get<{ Params: { map: string } }>('/api/maps/:map/rewards', async (req, reply
   const user = await auth.requireMapAccess(req, reply, req.params.map, 'view');
   if (!user) return;
   return db.rewardsStatus(req.params.map, user.id);
+});
+
+app.put<{ Params: { map: string }; Body: unknown }>('/api/maps/:map/rewards/settings', async (req, reply) => {
+  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'admin'))) return;
+  const res = validateRewardSettings(req.body);
+  if ('error' in res) return reply.code(400).send(res);
+  db.setRewardSettings(req.params.map, res.settings);
+  return res;
 });
 
 app.get<{ Params: { map: string }; Querystring: { userId?: string; limit?: string } }>('/api/maps/:map/silver/audit', async (req, reply) => {

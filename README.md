@@ -46,13 +46,18 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
   before you'd reach them, with an option to prefer safer zones.
 - **Contribution stats**: every change is logged. Per member: added, fixed (when a timer changes by
   at least 2 min or the size changes), used in others' routes, and accuracy (entries flagged "Wrong").
+- **Silver rewards** (optional, off for new maps): admins set them under Admin → Reward settings. Choose the
+  silver per new connection, a daily limit per member, and a daily bonus for the first person to link the
+  map's default home to a Royal zone (blue, yellow and/or red). Leylines only tracks what each member is owed; admins pay
+  in game and record it. Turning rewards off keeps existing balances so they can still be paid out.
 - **Zone panel**: tap any zone. Roads zones show a layout drawn from the game's own zone files (portal
   spots, hideout plots, camps, bosses, dungeons, resource spots), plus resources and mobs by tier.
 - **Zone pictures**: Roads zone maps are bundled in `public/zones/<zone id>.webp` and shown in the zone
   panel with overlaid chest, portal, hideout, and resource icons plus a compact icon legend. Set
   `VITE_ZONE_IMAGE_BASE` (e.g. in `.env.local`) to serve them from a different base URL.
 - **Personal home & portal lock**: each member can set their own home zone (used by the Home button and
-  default route start) and bound Outlands portal city in Settings.
+  default route start) and bound Outlands portal city in Settings. Admins set the default home for everyone
+  else under Admin → Default home.
 - **Live updates** to every open map over server-sent events.
 
 ## Discord sign-in & access

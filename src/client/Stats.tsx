@@ -4,9 +4,10 @@ import { zoneById } from '../shared/zones';
 import { formatSilver } from '../shared/parse';
 import { api } from './api';
 import { useI18n } from './i18n';
+import { ROYAL_COLOR_KEYS } from './RewardSettingsForm';
 
 export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustMember?: (userId: string) => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [days, setDays] = useState(7);
   const [rows, setRows] = useState<MemberStats[] | null>(null);
   const [rewards, setRewards] = useState<RewardsStatus | null>(null);
@@ -21,12 +22,19 @@ export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustM
     loadStats();
   }, [loadStats]);
 
-  const hoName = (rewards && zoneById.get(rewards.hoZoneId)?.name) || 'Sectun-Qinsom';
-  const capPct = rewards ? Math.min(100, Math.round((rewards.myTodayConnectionSilver / Math.max(1, rewards.dailyCap)) * 100)) : 0;
+  const rules = rewards?.settings;
+  const hoName = (rewards && zoneById.get(rewards.homeZoneId)?.name) || '';
+  const capPct = rewards && rules?.dailyCap ? Math.min(100, Math.round((rewards.myTodayConnectionSilver / rules.dailyCap) * 100)) : 0;
+  const claimed = rewards?.royalClaimedBy;
+  const royalZones = rules
+    ? new Intl.ListFormat(locale, { type: 'disjunction' }).format(rules.royalColors.map((c) => t(ROYAL_COLOR_KEYS[c]).toLowerCase()))
+    : '';
+  // With rewards off, silver only shows while there is still some to pay out
+  const showSilver = Boolean(rules?.enabled || rows?.some((r) => r.silverBalance !== 0));
 
   return (
     <div className="stats">
-      {rewards && (
+      {rewards && rules && (rules.enabled || rewards.myBalance !== 0) && (
         <section className="rewards-card">
           <div className="rewards-top">
             <div>
@@ -35,29 +43,31 @@ export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustM
                 {formatSilver(rewards.myBalance)} <span>{t('silverWord')}</span>
               </div>
             </div>
-            <span className="utc-pill" title={t('utcResetTip')}>UTC {rewards.dayUtc}</span>
+            {rules.enabled && <span className="utc-pill" title={t('utcResetTip')}>UTC {rewards.dayUtc}</span>}
           </div>
-          <div className="rewards-prog">
+          {rules.enabled && rules.connectionReward > 0 && <div className="rewards-prog">
             <div className="rewards-prog-head small">
-              <span>{t('hoConnectionsToday', { ho: hoName, reward: formatSilver(rewards.connectionReward) })}</span>
-              <b>{formatSilver(rewards.myTodayConnectionSilver)} / {formatSilver(rewards.dailyCap)}</b>
+              <span>{t('hoConnectionsToday', { reward: formatSilver(rules.connectionReward) })}</span>
+              <b>{formatSilver(rewards.myTodayConnectionSilver)}{rules.dailyCap ? ` / ${formatSilver(rules.dailyCap)}` : ''}</b>
             </div>
-            <div className="rewards-bar" role="progressbar" aria-valuenow={capPct} aria-valuemin={0} aria-valuemax={100}>
-              <div style={{ width: `${capPct}%` }} />
-            </div>
-          </div>
-          <div className={`rewards-royal small ${rewards.royalClaimedBy ? 'claimed' : 'open'}`}>
-            {rewards.royalClaimedBy ? (
+            {rules.dailyCap && (
+              <div className="rewards-bar" role="progressbar" aria-valuenow={capPct} aria-valuemin={0} aria-valuemax={100}>
+                <div style={{ width: `${capPct}%` }} />
+              </div>
+            )}
+          </div>}
+          {rules.enabled && rules.royalBonus > 0 && <div className={`rewards-royal small ${claimed ? 'claimed' : 'open'}`}>
+            {claimed ? (
               <>
-                <b>{t('dailyRoyalPrefix', { bonus: formatSilver(rewards.royalBonus) })}</b> {t('dailyRoyalClaimed')} <strong>{rewards.royalClaimedBy.user}</strong>
-                {rewards.royalClaimedBy.zoneName && <> ({rewards.royalClaimedBy.zoneName})</>}
+                <b>{t('dailyRoyalPrefix', { bonus: formatSilver(claimed.amount) })}</b> {t('dailyRoyalClaimed')} <strong>{claimed.user}</strong>
+                {claimed.zoneName && <> ({claimed.zoneName})</>}
               </>
             ) : (
               <>
-                <b>{t('dailyRoyalPrefix', { bonus: formatSilver(rewards.royalBonus) })}</b> {t('dailyRoyalOpen', { ho: hoName })}
+                <b>{t('dailyRoyalPrefix', { bonus: formatSilver(rules.royalBonus) })}</b> {t('dailyRoyalOpen', { ho: hoName, zones: royalZones })}
               </>
             )}
-          </div>
+          </div>}
         </section>
       )}
       <div className="stats-head">
@@ -77,7 +87,7 @@ export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustM
               <th title={t('colFixTip')}>{t('colFix')}</th>
               <th title={t('colUseTip')}>{t('colUse')}</th>
               <th title={t('colAccTip')}>{t('colAcc')}</th>
-              <th title={t('colSilverTip', { ho: hoName })}>{t('colSilver')}</th>
+              {showSilver && <th title={t('colSilverTip')}>{t('colSilver')}</th>}
             </tr>
           </thead>
           <tbody>
@@ -88,7 +98,7 @@ export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustM
                 <td>{r.corrected}</td>
                 <td>{r.usedInRoutes}</td>
                 <td className={r.accuracy < 0.9 ? 'warn' : ''}>{Math.round(r.accuracy * 100)}%</td>
-                <td
+                {showSilver && <td
                   className="silver-cell"
                   title={`${t('silverCellTip', { bal: r.silverBalance.toLocaleString(), earned: r.silverEarned.toLocaleString() })}${r.royalBonuses > 0 ? t('royalBonusCountTip', { n: r.royalBonuses }) : ''}`}
                 >
@@ -103,7 +113,7 @@ export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustM
                       ±
                     </button>
                   )}
-                </td>
+                </td>}
               </tr>
             ))}
           </tbody>

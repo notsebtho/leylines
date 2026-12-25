@@ -6,13 +6,20 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAuth, loadAuthConfig } from './auth';
 import { openDb } from './db';
+import { DEFAULT_REWARD_SETTINGS } from '../shared/rewards';
+
+const rewardsDb = () => {
+  const db = openDb(':memory:');
+  db.setRewardSettings('main', { ...DEFAULT_REWARD_SETTINGS, enabled: true });
+  return db;
+};
 
 const users = (db: ReturnType<typeof openDb>, ...ids: string[]) =>
   ids.forEach((id) => db.upsertUser({ id, username: id, discordName: id, avatar: null, guilds: ['g1'], roles: [] }));
 
 describe('daily Royal bonus', () => {
   it('goes only to the portal that newly links a Royal zone, not to whoever adds anything first', () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     users(db, 'u1', 'u2', 'u3');
     const day1 = Date.UTC(2026, 11, 13, 22, 0, 0);
     const day2 = Date.UTC(2026, 11, 14, 0, 1, 0);
@@ -33,7 +40,7 @@ describe('daily Royal bonus', () => {
   });
 
   it('pays no bonus for a red Royal zone and leaves the day open for a later blue/yellow link', () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     users(db, 'u1', 'u2');
     const day1 = Date.UTC(2026, 11, 13, 22, 0, 0);
 
@@ -52,7 +59,7 @@ describe('daily Royal bonus', () => {
 
 describe('deleting your own portal', () => {
   it('hands its silver back, so a made-up entry cannot be cashed in and hidden', () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     users(db, 'u1', 'u2');
     const t = Date.UTC(2026, 11, 14, 12, 0, 0);
     const fake = db.upsert('main', 'u1', { from: 'TNL-183', to: 'TNL-050', size: 7, minutesLeft: 60 }, t);
@@ -69,7 +76,7 @@ describe('deleting your own portal', () => {
 
 describe('silver balance', () => {
   it('shows the same real number everywhere, including silver owed back after a paid entry is flagged', () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     users(db, 'u1', 'adm');
     const t = Date.UTC(2026, 11, 14, 12, 0, 0);
     const c = db.upsert('main', 'u1', { from: 'TNL-183', to: 'TNL-050', size: 7, minutesLeft: 60 }, t);
@@ -90,7 +97,7 @@ describe('silver balance', () => {
 
 describe('connection silver', () => {
   it('pays 10k for any new portal, once per mapper, up to 250k per UTC day', () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     users(db, 'u1', 'u2');
     const t = Date.UTC(2026, 11, 14, 12, 0, 0);
     // Far from Sectun-Qinsom still pays, and linking it to the hideout later pays nobody extra
@@ -107,7 +114,7 @@ describe('connection silver', () => {
 
 describe('route credit', () => {
   it('counts each member and portal once', () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     users(db, 'u1', 'u2');
     const c = db.upsert('main', 'u1', { from: 'TNL-001', to: 'TNL-002', size: 7, minutesLeft: 60 });
     for (let i = 0; i < 20; i++) db.routeUsed('main', 'u2', [c.conn.id, c.conn.id]);
@@ -117,7 +124,7 @@ describe('route credit', () => {
 
 describe('unknown maps', () => {
   it('are refused before anything is read or written', async () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     const auth = createAuth(db, loadAuthConfig({ NODE_ENV: 'production', API_KEY: 'k' }));
     const reply: any = { statusCode: 200, code(c: number) { this.statusCode = c; return this; }, send() { return this; } };
     expect(await auth.requireMapAccess({ headers: { 'x-api-key': 'k' } } as any, reply, 'not-a-map', 'edit')).toBeNull();
@@ -145,7 +152,7 @@ describe('Discord sign-in never asks for the server list', () => {
   });
 
   it('asks only for identify + guilds.members.read and stores only our server', async () => {
-    const db = openDb(':memory:');
+    const db = rewardsDb();
     const cfg = loadAuthConfig({ DISCORD_CLIENT_ID: 'cid', DISCORD_CLIENT_SECRET: 'sec', DISCORD_GUILD_ID: 'g1', PUBLIC_URL: 'https://leylines.test' });
     const called: string[] = [];
     const fetchFn = (async (url: string) => {

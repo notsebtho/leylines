@@ -1,4 +1,5 @@
 import type { PortalSize } from './parse';
+import type { RewardSettings } from './rewards';
 
 export interface Connection {
   id: number;
@@ -51,19 +52,18 @@ export interface MemberStats {
   silverBalance: number;
   /** Silver earned within the requested stats window. */
   silverEarned: number;
-  /** Number of 500k daily Royal bonuses won within the requested stats window. */
+  /** Number of daily Royal bonuses won within the requested stats window. */
   royalBonuses: number;
 }
 
 export interface RewardsStatus {
   dayUtc: string;
-  hoZoneId: string;
-  connectionReward: number;
-  dailyCap: number;
-  royalBonus: number;
+  settings: RewardSettings;
+  /** The map's default home, which the Royal bonus is measured from. */
+  homeZoneId: string;
   myBalance: number;
   myTodayConnectionSilver: number;
-  royalClaimedBy: { userId: string; user: string; zoneName: string | null; at: number } | null;
+  royalClaimedBy: { userId: string; user: string; zoneName: string | null; amount: number; at: number } | null;
 }
 
 export interface SilverAuditEntry {

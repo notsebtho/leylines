@@ -31,11 +31,11 @@ export const zoneById = new Map(zones.map((z) => [z.id, z]));
 
 /** Brecilien (Mists city, unreachable overland; entered via Mists or static one-way portals in the 10 TUNNEL_DEEP Roads). */
 export const BRECILIEN_ID = '5003';
-/** True for world zones that earn the daily Royal link bonus (blue and yellow only — excludes red Royal zones, Outlands black zones and Brecilien). */
-export function isRoyalBonusZone(id: string): boolean {
+/** True for Royal Continent world zones of the given colors (never Outlands black zones or Brecilien). */
+export function isRoyalZoneOf(id: string, colors: readonly ZoneColor[]): boolean {
   if (id === BRECILIEN_ID) return false;
   const z = zoneById.get(id);
-  return Boolean(z && z.kind === 'world' && (z.color === 'blue' || z.color === 'yellow'));
+  return Boolean(z && z.kind === 'world' && z.color !== 'black' && colors.includes(z.color));
 }
 /** The 10 Tier-8 Deep Roads zones that each contain a permanent one-way static portal into Brecilien. */
 export const BRECILIEN_STATIC_ROADS: readonly string[] = zones

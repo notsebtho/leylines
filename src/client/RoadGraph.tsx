@@ -292,7 +292,7 @@ export function RoadGraph({
     setView({ x: cx - w / 2, y: cy - h / 2, w, h });
   };
 
-  // Fit shows everything, with your home (Sectun-Qinsom unless you set another) in the middle of the screen
+  // Fit shows everything, with your home (the map's default unless you set another) in the middle of the screen
   const fitPositions = (positions: Map<string, Pt>) => {
     const pts = [...positions.values()];
     const h = home ? positions.get(home) : undefined;
