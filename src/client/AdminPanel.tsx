@@ -11,13 +11,15 @@ import { useI18n } from './i18n';
 type AdjustAction = 'payout' | 'add' | 'deduct';
 
 interface Props {
+  /** Without this, the panel only reviews flags and shows the silver audit trail. */
+  canManage: boolean;
   initialMemberId?: string | null;
   onFlagsChange?: (count: number) => void;
   mapHome: string | null;
   onMapHomeChange: (home: string | null) => void;
 }
 
-export function AdminPanel({ initialMemberId, onFlagsChange, mapHome, onMapHomeChange }: Props) {
+export function AdminPanel({ canManage, initialMemberId, onFlagsChange, mapHome, onMapHomeChange }: Props) {
   const { t, portalLabel, formatAgo } = useI18n();
   const [flags, setFlags] = useState<FlagReview[] | null>(null);
   const [busyFlagId, setBusyFlagId] = useState<number | null>(null);
@@ -167,13 +169,13 @@ export function AdminPanel({ initialMemberId, onFlagsChange, mapHome, onMapHomeC
         )}
       </section>
 
-      <MapHomeForm home={mapHome} onSaved={onMapHomeChange} />
+      {canManage && <MapHomeForm home={mapHome} onSaved={onMapHomeChange} />}
 
-      {rewards && <RewardSettingsForm settings={rewards} home={mapHome} onSaved={setRewards} />}
+      {canManage && rewards && <RewardSettingsForm settings={rewards} home={mapHome} onSaved={setRewards} />}
 
       {showSilver && <section className="admin-silver">
-        <h3>{t('adjustSilver')}</h3>
-        {members.length === 0 ? (
+        {canManage && <h3>{t('adjustSilver')}</h3>}
+        {canManage && (members.length === 0 ? (
           <p className="muted small">{t('noMembersYet')}</p>
         ) : (
           <form className="admin-silver-form" onSubmit={submitAdjust}>
@@ -229,7 +231,7 @@ export function AdminPanel({ initialMemberId, onFlagsChange, mapHome, onMapHomeC
             </button>
             {adjStatus && <div className={`small ${adjStatus.ok ? 'ok' : 'err'}`}>{adjStatus.text}</div>}
           </form>
-        )}
+        ))}
 
         <div className="audit-wrap">
           <h4>{t('auditTrail')}</h4>

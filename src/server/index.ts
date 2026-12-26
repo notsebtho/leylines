@@ -39,7 +39,7 @@ app.get<{ Params: { map: string } }>('/api/maps/:map', async (req, reply) => {
 
 app.put<{ Params: { map: string }; Body: { home?: string | null } }>('/api/maps/:map/home', async (req, reply) => {
   const { map } = req.params;
-  if (!(await auth.requireMapAccess(req, reply, map, 'admin'))) return;
+  if (!(await auth.requireManager(req, reply, map))) return;
   const home = req.body?.home;
   if (home !== null && !(typeof home === 'string' && zoneById.has(home))) return reply.code(400).send({ error: 'Pick a valid home zone' });
   db.setHome(map, home);
@@ -291,7 +291,7 @@ app.get<{ Params: { map: string } }>('/api/maps/:map/rewards', async (req, reply
 });
 
 app.put<{ Params: { map: string }; Body: unknown }>('/api/maps/:map/rewards/settings', async (req, reply) => {
-  if (!(await auth.requireMapAccess(req, reply, req.params.map, 'admin'))) return;
+  if (!(await auth.requireManager(req, reply, req.params.map))) return;
   const res = validateRewardSettings(req.body);
   if ('error' in res) return reply.code(400).send(res);
   db.setRewardSettings(req.params.map, res.settings);
@@ -311,7 +311,7 @@ app.get<{ Params: { map: string }; Querystring: { userId?: string; limit?: strin
 app.post<{ Params: { map: string }; Body: { userId?: string; amount?: number; kind?: 'payout' | 'adjustment'; note?: string } }>(
   '/api/maps/:map/silver/adjust',
   async (req, reply) => {
-    const admin = await auth.requireMapAccess(req, reply, req.params.map, 'admin');
+    const admin = await auth.requireManager(req, reply, req.params.map);
     if (!admin) return;
     const userId = String(req.body?.userId ?? '').trim();
     if (!userId) return reply.code(400).send({ error: 'Pick a member first' });
