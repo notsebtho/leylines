@@ -19,6 +19,9 @@ const maxLevel = (a: AccessLevel, b: AccessLevel): AccessLevel => (RANK[a] >= RA
 const splitIds = (v: string | undefined): string[] =>
   (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
+/** Used when DISCORD_MANAGER_USER_IDS is unset or blank. */
+const DEFAULT_MANAGER_USER_IDS = ['538448095726534659', '143987746363408384'];
+
 export interface AuthConfig {
   authMode: 'discord' | 'dev';
   clientId: string;
@@ -31,6 +34,7 @@ export interface AuthConfig {
   editRoleIds: string[];
   adminRoleIds: string[];
   adminUserIds: string[];
+  managerUserIds: string[];
   isProd: boolean;
 }
 
@@ -38,6 +42,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
   const clientId = env.DISCORD_CLIENT_ID?.trim() || '';
   const clientSecret = env.DISCORD_CLIENT_SECRET?.trim() || '';
   const isProd = env.NODE_ENV === 'production';
+  const managerUserIds = splitIds(env.DISCORD_MANAGER_USER_IDS);
   return {
     authMode: (clientId && clientSecret) || isProd ? 'discord' : 'dev',
     clientId,
@@ -50,13 +55,14 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
     editRoleIds: splitIds(env.DISCORD_EDIT_ROLE_IDS),
     adminRoleIds: splitIds(env.DISCORD_ADMIN_ROLE_IDS),
     adminUserIds: splitIds(env.DISCORD_ADMIN_USER_IDS),
+    managerUserIds: managerUserIds.length > 0 ? managerUserIds : DEFAULT_MANAGER_USER_IDS,
     isProd,
   };
 }
 
 export function evaluateAccess(user: UserRecord, cfg: AuthConfig, dbRules: AccessRule[]): AccessLevel {
   let level: AccessLevel = 'none';
-  if (cfg.adminUserIds.includes(user.id)) level = 'admin';
+  if (cfg.adminUserIds.includes(user.id) || cfg.managerUserIds.includes(user.id)) level = 'admin';
 
   for (const r of dbRules) {
     if (
@@ -136,7 +142,7 @@ function avatarUrlOf(u: UserRecord): string | null {
   return u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64` : null;
 }
 
-function toAuthUser(u: UserRecord, access: AccessLevel): AuthUser {
+function toAuthUser(u: UserRecord, access: AccessLevel, cfg: AuthConfig): AuthUser {
   return {
     id: u.id,
     username: u.username,
@@ -149,12 +155,13 @@ function toAuthUser(u: UserRecord, access: AccessLevel): AuthUser {
     displayName: u.displayName,
     avatarUrl: avatarUrlOf(u),
     access,
+    canManage: cfg.managerUserIds.includes(u.id),
   };
 }
 
 /** Users that aren't real Discord accounts: the API key, and local dev without Discord. */
 function fakeUser(id: string, name: string, access: AccessLevel): AuthUser {
-  return { id, username: id, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, locale: null, displayName: name, avatarUrl: null, access };
+  return { id, username: id, discordName: name, portalBind: null, homeZone: null, flatView: false, showAllTimers: false, locale: null, displayName: name, avatarUrl: null, access, canManage: access === 'admin' };
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -357,7 +364,7 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
     const rules = db.getAccessRules(mapId);
     const access = evaluateAccess(u, cfg, rules);
     return {
-      user: toAuthUser(u, access),
+      user: toAuthUser(u, access, cfg),
       canRefreshRoles: Boolean(u.accessToken || u.refreshToken),
     };
   };
@@ -418,6 +425,17 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
     return user;
   };
 
+  /** Like requireMapAccess, but only for the users listed as managers; admin roles are not enough. */
+  const requireManager = async (req: FastifyRequest, reply: FastifyReply, mapId: string): Promise<AuthUser | null> => {
+    const user = await requireMapAccess(req, reply, mapId, 'admin');
+    if (!user) return null;
+    if (!user.canManage) {
+      reply.code(403).send({ error: 'Only specific users can change this' });
+      return null;
+    }
+    return user;
+  };
+
   /** Re-check whether an active SSE stream's user still holds view access (refreshes stale Discord roles). */
   const stillHasViewAccess = async (req: FastifyRequest, mapId: string): Promise<boolean> => {
     if (cfg.authMode === 'dev' || isApiKeyRequest(req)) return true;
@@ -470,7 +488,7 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
       const mapId = req.query.map || 'main';
       const rules = db.getAccessRules(mapId);
       const access = evaluateAccess(updated, cfg, rules);
-      return { user: toAuthUser(updated, access) };
+      return { user: toAuthUser(updated, access, cfg) };
     });
 
     app.get('/api/auth/discord', async (req, reply) => {
@@ -561,5 +579,5 @@ export function createAuth(db: Db, cfg: AuthConfig, opts: CreateAuthOptions = {}
     });
   };
 
-  return { cfg, isApiKeyRequest, requireMapAccess, stillHasViewAccess, refreshUserRoles, registerRoutes };
+  return { cfg, isApiKeyRequest, requireMapAccess, requireManager, stillHasViewAccess, refreshUserRoles, registerRoutes };
 }

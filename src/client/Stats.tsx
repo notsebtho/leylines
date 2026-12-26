@@ -6,7 +6,7 @@ import { api } from './api';
 import { useI18n } from './i18n';
 import { ROYAL_COLOR_KEYS } from './RewardSettingsForm';
 
-export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustMember?: (userId: string) => void }) {
+export function Stats({ canManage, onAdjustMember }: { canManage: boolean; onAdjustMember?: (userId: string) => void }) {
   const { t, locale } = useI18n();
   const [days, setDays] = useState(7);
   const [rows, setRows] = useState<MemberStats[] | null>(null);
@@ -103,7 +103,7 @@ export function Stats({ isAdmin, onAdjustMember }: { isAdmin: boolean; onAdjustM
                   title={`${t('silverCellTip', { bal: r.silverBalance.toLocaleString(), earned: r.silverEarned.toLocaleString() })}${r.royalBonuses > 0 ? t('royalBonusCountTip', { n: r.royalBonuses }) : ''}`}
                 >
                   <span className={r.silverBalance > 0 ? 'silver-amt' : 'muted'}>{formatSilver(r.silverBalance)}</span>
-                  {isAdmin && onAdjustMember && (
+                  {canManage && onAdjustMember && (
                     <button
                       type="button"
                       className="ghost pay-btn"

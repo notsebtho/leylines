@@ -30,6 +30,8 @@ export interface AuthUser {
   displayName: string;
   avatarUrl: string | null;
   access: AccessLevel;
+  /** May change reward settings, the default home and silver balances. Set per user, never by role. */
+  canManage: boolean;
 }
 
 export interface AuthStatus {

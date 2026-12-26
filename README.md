@@ -46,9 +46,9 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
   before you'd reach them, with an option to prefer safer zones.
 - **Contribution stats**: every change is logged. Per member: added, fixed (when a timer changes by
   at least 2 min or the size changes), used in others' routes, and accuracy (entries flagged "Wrong").
-- **Silver rewards** (optional, off for new maps): admins set them under Admin → Reward settings. Choose the
+- **Silver rewards** (optional, off for new maps): managers set them under Admin → Reward settings. Choose the
   silver per new connection, a daily limit per member, and a daily bonus for the first person to link the
-  map's default home to a Royal zone (blue, yellow and/or red). Leylines only tracks what each member is owed; admins pay
+  map's default home to a Royal zone (blue, yellow and/or red). Leylines only tracks what each member is owed; managers pay
   in game and record it. Turning rewards off keeps existing balances so they can still be paid out.
 - **Zone panel**: tap any zone. Roads zones show a layout drawn from the game's own zone files (portal
   spots, hideout plots, camps, bosses, dungeons, resource spots), plus resources and mobs by tier.
@@ -56,7 +56,7 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
   panel with overlaid chest, portal, hideout, and resource icons plus a compact icon legend. Set
   `VITE_ZONE_IMAGE_BASE` (e.g. in `.env.local`) to serve them from a different base URL.
 - **Personal home & portal lock**: each member can set their own home zone (used by the Home button and
-  default route start) and bound Outlands portal city in Settings. Admins set the default home for everyone
+  default route start) and bound Outlands portal city in Settings. Managers set the default home for everyone
   else under Admin → Default home.
 - **Live updates** to every open map over server-sent events.
 
@@ -74,6 +74,9 @@ from https://discord.com/developers/applications:
   `DISCORD_GUILD_ID` gets edit access. Put the server owner's user ID in `DISCORD_ADMIN_USER_IDS` (or give
   them an admin role) to make them an admin. Additional per-map grants for single users or roles can be
   added to the `map_access` table.
+- Admins review flagged entries. Only **managers** can also change reward settings, the default home and
+  silver balances. Managers are listed by user ID in `DISCORD_MANAGER_USER_IDS`; if it's blank, the
+  built-in list in `src/server/auth.ts` applies. Roles never grant this.
 - Sign-in asks Discord only for `identify` and `guilds.members.read`. Leylines never sees which other
   servers someone is in; it only asks Discord whether they're a member of `DISCORD_GUILD_ID`.
 - In local dev (`NODE_ENV !== 'production'`), leaving `DISCORD_CLIENT_ID` unset falls back to a local

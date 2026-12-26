@@ -59,6 +59,31 @@ describe('access evaluation', () => {
     expect(evaluateAccess(baseUser({ id: '200', guilds: ['g2'] }), cfg, [{ subjectType: 'guild', subjectId: 'g2', level: 'view' }])).toBe('view');
   });
 
+  it('lets only listed managers past requireManager, not admin roles or admin user IDs', async () => {
+    const db = openDb(':memory:');
+    const env = {
+      DISCORD_CLIENT_ID: 'id', DISCORD_CLIENT_SECRET: 'sec', DISCORD_GUILD_ID: 'g1',
+      DISCORD_ADMIN_ROLE_IDS: 'r-admin', DISCORD_ADMIN_USER_IDS: 'listed-admin',
+    };
+    const cfg = loadAuthConfig({ ...env, DISCORD_MANAGER_USER_IDS: 'boss' });
+    const auth = createAuth(db, cfg);
+    const attempt = async (id: string, roles: string[], gate: 'manage' | 'review') => {
+      db.upsertUser({ id, username: id, discordName: id, avatar: null, guilds: ['g1'], roles });
+      const token = db.createSession(id, 60_000);
+      const reply: any = { statusCode: 200, code(c: number) { this.statusCode = c; return this; }, send() { return this; } };
+      const req = { headers: { cookie: `leylines_session=${token}` } } as any;
+      const user = gate === 'manage' ? await auth.requireManager(req, reply, 'main') : await auth.requireMapAccess(req, reply, 'main', 'admin');
+      return { ok: user !== null, status: reply.statusCode };
+    };
+    expect(await attempt('officer', ['r-admin'], 'review')).toEqual({ ok: true, status: 200 });
+    expect(await attempt('officer', ['r-admin'], 'manage')).toEqual({ ok: false, status: 403 });
+    expect(await attempt('listed-admin', [], 'manage')).toEqual({ ok: false, status: 403 });
+    expect(await attempt('boss', [], 'manage')).toEqual({ ok: true, status: 200 });
+
+    // Blank falls back to the built-in list
+    expect(loadAuthConfig({ ...env, DISCORD_MANAGER_USER_IDS: '' }).managerUserIds).toEqual(['538448095726534659', '143987746363408384']);
+  });
+
   it('parses cookies cleanly', () => {
     expect(parseCookies('a=1; leylines_session=abc%20123; empty=')).toEqual({ a: '1', leylines_session: 'abc 123', empty: '' });
   });

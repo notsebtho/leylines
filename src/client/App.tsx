@@ -199,6 +199,7 @@ export function App() {
   const hasAccess = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && auth.user.access !== 'none'));
   const canEdit = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && (auth.user.access === 'edit' || auth.user.access === 'admin')));
   const isAdmin = auth !== null && (auth.authMode === 'dev' || (auth.user !== null && auth.user.access === 'admin'));
+  const canManage = auth !== null && (auth.authMode === 'dev' || auth.user?.canManage === true);
 
   // Auto-sync Discord role changes without requiring re-login:
   // - Waiting for role (access === 'none'): re-check on tab focus/visibility or via "Check again" (no polling timer)
@@ -561,7 +562,7 @@ export function App() {
         )}
         {activeTab === 'stats' && (
           <Stats
-            isAdmin={isAdmin}
+            canManage={canManage}
             onAdjustMember={(uid) => {
               setAdminMemberId(uid);
               setTab('admin');
@@ -569,7 +570,7 @@ export function App() {
           />
         )}
         {activeTab === 'admin' && isAdmin && (
-          <AdminPanel initialMemberId={adminMemberId} onFlagsChange={setPendingFlags} mapHome={mapHome} onMapHomeChange={setMapHome} />
+          <AdminPanel canManage={canManage} initialMemberId={adminMemberId} onFlagsChange={setPendingFlags} mapHome={mapHome} onMapHomeChange={setMapHome} />
         )}
         {activeTab === 'settings' && (
           <div className="entry">

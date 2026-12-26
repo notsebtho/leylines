@@ -86,6 +86,7 @@ DISCORD_GUILD_ID=...
 ```
 
 Optionally set `DISCORD_VIEW_ROLE_IDS`, `DISCORD_EDIT_ROLE_IDS`, `DISCORD_ADMIN_ROLE_IDS`, or `DISCORD_ADMIN_USER_IDS`.
+Set `DISCORD_MANAGER_USER_IDS` to change who can edit rewards, the default home and silver balances (blank = the built-in list in `src/server/auth.ts`).
 
 ## 5. Enable systemd service and Caddy
 
