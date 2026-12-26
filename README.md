@@ -44,6 +44,9 @@ The database is a single SQLite file (`DB_FILE`, default `leylines.db`).
   Roads zones laid out next to the zones their portals open on. Royal cities link to their Outlands portal towns.
 - **Routing**: shortest path over world adjacency plus mapped portals, skipping portals that close
   before you'd reach them, with an option to prefer safer zones.
+- **Find**: pick chests (by size), resources or dungeons to see how many are in the chain connected to your
+  home, which zones have them, how many jumps away and how long the way stays open. Matches are
+  highlighted on the road map.
 - **Contribution stats**: every change is logged. Per member: added, fixed (when a timer changes by
   at least 2 min or the size changes), used in others' routes, and accuracy (entries flagged "Wrong").
 - **Silver rewards** (optional, off for new maps): managers set them under Admin → Reward settings. Choose the

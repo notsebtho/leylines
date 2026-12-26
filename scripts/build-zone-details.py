@@ -50,6 +50,8 @@ for c in cl:
         x, _, z = (float(v) for v in t.get('pos').split())
         s = {'k': kind, 'x': round(x), 'y': round(z)}
         if extra: s['res'] = extra
+        # Chest size: M_ templates spawn a large gold chest / a bigger green camp, S_ the small one
+        if kind in ('boss', 'camp_solo') and t.get('ref').startswith('M_'): s['lg'] = 1
         slots.append(s)
     res = {}
     for r in L((c.get('distribution') or {}).get('resource')):
