@@ -6,6 +6,7 @@ import { ZONE_TAGS, type Connection, type ZoneNote, type ZoneTag, type ZoneTagKi
 import { ZoneBadge } from './ZoneBadge';
 import { ZoneName } from './ZoneName';
 import { useI18n, type I18nKey } from './i18n';
+import { loadDetails, RES_ICON, SLOT_ICON, SLOT_LABEL_KEY, type Details, type Slot, type SlotKind } from './zoneDetails';
 import {
   affineToSvg,
   applyAffine,
@@ -15,62 +16,14 @@ import {
   zoneToViewMatrix,
 } from './zoneMapTransform';
 
-type SlotKind = 'portal' | 'hideout' | 'camp_solo' | 'camp_group' | 'boss' | 'dungeon_solo' | 'dungeon_group' | 'dungeon_raid' | 'resource' | 'mists';
-interface Slot {
-  k: SlotKind;
-  x: number;
-  y: number;
-  res?: string[];
-}
-interface Details {
-  bounds: [number, number, number, number];
-  slots: Slot[];
-  resources: { name: string; tiers: string }[];
-  mobs: { name: string; tiers: string }[];
-}
-
-// ~350 KB, so only fetched the first time someone opens a Roads zone
-let detailsP: Promise<Record<string, Details>> | null = null;
-const loadDetails = () => (detailsP ??= import('../../data/zone-details.json').then((m) => m.default as unknown as Record<string, Details>));
-
-const SLOT_LABEL_KEY: Record<SlotKind, I18nKey> = {
-  portal: 'slotPortal',
-  hideout: 'slotHideout',
-  camp_solo: 'slotCampSolo',
-  camp_group: 'slotCampGroup',
-  boss: 'slotBoss',
-  dungeon_solo: 'slotDungeonSolo',
-  dungeon_group: 'slotDungeonGroup',
-  dungeon_raid: 'slotDungeonRaid',
-  resource: 'slotResource',
-  mists: 'slotMists',
-};
-
 const KEY_ORDER: SlotKind[] = [
   'boss', 'camp_group', 'camp_solo', 'resource', 'hideout',
   'portal', 'mists', 'dungeon_raid', 'dungeon_group', 'dungeon_solo',
 ];
 
-const SLOT_ICON: Partial<Record<SlotKind, string>> = {
-  camp_solo: '/icons/chest-green.webp',
-  camp_group: '/icons/chest-blue.webp',
-  boss: '/icons/chest-gold.webp',
-  hideout: '/icons/hideout.webp',
-  dungeon_solo: '/icons/dungeon-solo.webp',
-  dungeon_group: '/icons/dungeon-group.webp',
-  dungeon_raid: '/icons/dungeon-raid.webp',
-};
-
-const RES_ICON: Record<string, string> = {
-  wood: '/icons/res-wood.webp',
-  rock: '/icons/res-rock.webp',
-  ore: '/icons/res-ore.webp',
-  fiber: '/icons/res-fiber.webp',
-  hide: '/icons/res-hide.webp',
-};
-
 function slotTooltipText(sl: Slot, t: (k: I18nKey) => string): string {
-  return `${t(SLOT_LABEL_KEY[sl.k])}${sl.res && sl.res.length ? `: ${sl.res.join(', ')}` : ''}`;
+  const size = sl.k === 'boss' || sl.k === 'camp_solo' ? ` (${t(sl.lg ? 'sizeLarge' : 'sizeSmall').toLowerCase()})` : '';
+  return `${t(SLOT_LABEL_KEY[sl.k])}${size}${sl.res && sl.res.length ? `: ${sl.res.join(', ')}` : ''}`;
 }
 
 function Marker({ k, res, s, active }: { k: SlotKind; res?: string[]; s: number; active?: boolean }) {

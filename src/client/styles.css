@@ -1,9 +1,10 @@
 :root {
-  /* Ivory is the UI accent; blue and gold mean portal type and nothing else; red means closing soon. */
+  /* Ivory is the UI accent; blue and gold mean portal type and nothing else; red means closing soon;
+     magenta marks Find matches. */
   --bg: #101217; --panel: #16181e; --line: #262a33; --text: #e9e5da; --muted: #8d929c;
   --accent: #e8e1cf; --accent-ink: #16130c; --ok: #7fbf83; --err: #e0574c;
   --blue: #5a8fd8; --yellow: #d8c25a; --red: #c4685a; --black: #6b7280; --road: #8aa4c2;
-  --s7: #5b8fd9; --s20: #d1a94a; --warn: #e0574c; --route: #ffffff;
+  --s7: #5b8fd9; --s20: #d1a94a; --warn: #e0574c; --route: #ffffff; --find: #d873e0;
   --serif: "EB Garamond", "Iowan Old Style", Georgia, serif;
   color-scheme: dark;
   font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -196,6 +197,37 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: help; }
 .rnode:active { cursor: grabbing; transition: none; }
 .rnode .hit { fill: transparent; stroke: none; }
 .road-edge { cursor: pointer; }
+
+/* Find: ring and count on matching zones, everything else faded */
+.find-ring { fill: none; stroke: var(--find); stroke-width: 2.6; vector-effect: non-scaling-stroke; pointer-events: none; }
+.find-badge { pointer-events: none; }
+.find-badge circle { fill: var(--find); stroke: #14161a; stroke-width: 1.3; vector-effect: non-scaling-stroke; }
+.find-badge text { fill: #1d0a20; font-weight: 700; }
+.rnode.find-dim, .road-edge.find-dim, .node-label.find-dim, .label-leader.find-dim { opacity: 0.25; }
+.find-pill { border-color: #d873e088; max-width: 100%; }
+.find-pill .route-pill-dot { background: var(--find); flex: none; }
+.find-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Find panel */
+.find-group h3 { margin: 4px 0 6px; }
+.find-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.find-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 4px 10px 4px 8px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 13px; cursor: pointer;
+}
+.find-chip b { font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.find-chip.none { opacity: 0.5; }
+.find-chip[aria-pressed="true"] { border-color: var(--accent); background: #2c2f36; opacity: 1; }
+.find-chip[aria-pressed="true"] b { color: var(--text); }
+.find-size { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.find-size .seg { color: var(--text); }
+.find-size .seg button { min-height: 36px; padding: 6px; }
+.find-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; }
+.find-results { list-style: none; margin: 0; padding: 0; }
+.find-results li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.find-results li > .link { flex: 1; display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
+.find-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--muted); }
+.find-meta span { display: inline-flex; align-items: center; gap: 3px; }
 
 .label-overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .node-label {

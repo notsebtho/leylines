@@ -18,18 +18,22 @@ import { AdminPanel } from './AdminPanel';
 import { ZoneBadge } from './ZoneBadge';
 import { ZonePanel } from './ZonePanel';
 import { ZonePicker } from './ZonePicker';
+import { EMPTY_FIND, FindPanel, findPicks, pickedLabel, type FindState } from './FindPanel';
+import { loadDetails, type Details } from './zoneDetails';
+import { distancesFromHome, searchNearby } from '../shared/nearby';
 
 const store = {
   get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-type Tab = 'add' | 'map' | 'route' | 'zone' | 'stats' | 'admin' | 'settings';
-const TAB_KEY: Record<Tab, I18nKey> = { add: 'tabAdd', map: 'tabMap', route: 'tabRoute', zone: 'tabZone', stats: 'tabStats', admin: 'tabAdmin', settings: 'tabSettings' };
+type Tab = 'add' | 'map' | 'route' | 'find' | 'zone' | 'stats' | 'admin' | 'settings';
+const TAB_KEY: Record<Tab, I18nKey> = { add: 'tabAdd', map: 'tabMap', route: 'tabRoute', find: 'tabFind', zone: 'tabZone', stats: 'tabStats', admin: 'tabAdmin', settings: 'tabSettings' };
 const TAB_ICON: Record<Tab, string> = {
   add: 'M12 5v14M5 12h14',
   map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
   route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15V9a4 4 0 0 1 4-4h4M18 9v6a4 4 0 0 1-4 4h-4',
+  find: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20',
   zone: 'M12 3l9 9-9 9-9-9z',
   stats: 'M5 20V10M12 20V4M19 20v-7',
   admin: 'M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z',
@@ -368,6 +372,27 @@ export function App() {
     () => visibleConns.filter((c) => c.expiresAt > now),
     [visibleConns, now],
   );
+  const defaultHome = mapHome && zoneById.has(mapHome) ? mapHome : DEFAULT_HOME_ID;
+  const effectiveHome = home ?? defaultHome;
+
+  // Find: the filters live here so the map highlight stays on every tab
+  const [find, setFind] = useState<FindState>(EMPTY_FIND);
+  const [details, setDetails] = useState<Record<string, Details> | null>(null);
+  const picks = useMemo(() => findPicks(find), [find]);
+  const wantDetails = tab === 'find' || picks.length > 0;
+  useEffect(() => {
+    if (wantDetails && !details) loadDetails().then(setDetails).catch(alertLine);
+  }, [wantDetails, details]);
+  const distances = useMemo(() => distancesFromHome(effectiveHome, live, now), [effectiveHome, live, now]);
+  const found = useMemo(
+    () => (details ? searchNearby(details, distances, picks, find.mode, find.maxJumps) : null),
+    [details, distances, picks, find.mode, find.maxJumps],
+  );
+  const findCounts = useMemo(
+    () => (found && picks.length > 0 && distances.size > 0 ? new Map(found.results.map((r) => [r.zoneId, r.total])) : undefined),
+    [found, picks, distances],
+  );
+
   const notesByZone = useMemo(() => {
     const map = new Map<string, ZoneNote[]>();
     for (const n of notes) {
@@ -457,14 +482,13 @@ export function App() {
   }
 
   const here = from ? live.filter((c) => c.from === from.id || c.to === from.id) : [];
-  const defaultHome = mapHome && zoneById.has(mapHome) ? mapHome : DEFAULT_HOME_ID;
-  const effectiveHome = home ?? defaultHome;
   const homeZone = home ? zoneById.get(home) ?? null : null;
   const effectiveHomeZone = zoneById.get(effectiveHome) ?? null;
   const tabs: Tab[] = [
     ...(canEdit ? (['add'] as Tab[]) : []),
     ...(phone ? (['map'] as Tab[]) : []),
     'route',
+    'find',
     ...(selected ? (['zone'] as Tab[]) : []),
     'stats',
     ...(isAdmin ? (['admin'] as Tab[]) : []),
@@ -540,6 +564,19 @@ export function App() {
             onRoute={setRoute}
             onTakeRoute={(r) => { setTakenRoute(r); setShowContinent(true); }}
             now={now}
+          />
+        )}
+        {activeTab === 'find' && (
+          <FindPanel
+            state={find}
+            onChange={setFind}
+            found={found}
+            homeZone={effectiveHomeZone}
+            homeConnected={distances.size > 0}
+            now={now}
+            onPick={jumpToZone}
+            onHover={setHoveredNodeId}
+            onRouteTo={(z) => { setRouteTo((r) => ({ zone: z, n: (r?.n ?? 0) + 1 })); setTab('route'); }}
           />
         )}
         {activeTab === 'zone' && selected && (
@@ -652,6 +689,9 @@ export function App() {
             showAllTimers={showAllTimers}
             notesByZone={notesByZone}
             tagsByZone={tagsByZone}
+            findCounts={findCounts}
+            findLabel={picks.length > 0 && found ? `${pickedLabel(find, t)} · ${found.results.length} ${t(found.results.length === 1 ? 'zoneSingular' : 'zonePlural')}` : null}
+            onClearFind={() => setFind(EMPTY_FIND)}
             canEdit={canEdit}
             isAdmin={isAdmin}
             hoveredNodeId={hoveredNodeId}

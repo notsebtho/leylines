@@ -52,6 +52,10 @@ interface Props {
   showAllTimers?: boolean;
   notesByZone?: Map<string, ZoneNote[]>;
   tagsByZone?: Map<string, ZoneTag>;
+  /** Find results (zone id → match count). Set while a filter is active: matches are ringed, the rest dimmed. */
+  findCounts?: Map<string, number>;
+  findLabel?: string | null;
+  onClearFind?: () => void;
   canEdit?: boolean;
   isAdmin?: boolean;
   hoveredNodeId: string | null;
@@ -98,6 +102,9 @@ export function RoadGraph({
   showAllTimers = false,
   notesByZone,
   tagsByZone,
+  findCounts,
+  findLabel,
+  onClearFind,
   canEdit = false,
   isAdmin = false,
   hoveredNodeId,
@@ -671,6 +678,12 @@ export function RoadGraph({
     onSelectZone(z);
   };
 
+  const findDimmed = (id: string) => {
+    if (!findCounts) return false;
+    const rid = realZoneId(id);
+    return !(findCounts.has(rid) || rid === home || rid === selected?.id || routeNodeIds.has(id) || routeNodeIds.has(rid));
+  };
+
   // Adaptive world-space dotted grid spacing (keeps dots ~24–64px apart on screen as you zoom)
   const visW = Math.max(view.w, px.w / Math.max(1e-4, ppu));
   const visH = Math.max(view.h, px.h / Math.max(1e-4, ppu));
@@ -831,7 +844,7 @@ export function RoadGraph({
             return (
               <g
                 key={c.id}
-                className={`road-edge ${isStaticBrec ? 'static-brecilien' : ''}`}
+                className={`road-edge ${isStaticBrec ? 'static-brecilien' : ''} ${!isHighlighted && findDimmed(c.from) && findDimmed(c.to) ? 'find-dim' : ''}`}
                 onPointerEnter={() => { onHoverNode(null); onHoverConn(c.id); }}
                 onPointerLeave={() => onHoverConn(null)}
                 onContextMenu={(e) => {
@@ -897,6 +910,7 @@ export function RoadGraph({
             const hubFill = z.hideout ? '#e2c066' : '#d8e0ec';
             const hasNotes = (notesByZone?.get(rid)?.length ?? 0) > 0;
             const zoneTag = tagsByZone?.get(rid) ?? null;
+            const matches = findCounts?.get(rid);
 
             return (
               <g
@@ -906,7 +920,7 @@ export function RoadGraph({
                 data-role={meta.role}
                 data-zone-tag={zoneTag?.tag}
                 data-road-type={isRoyalRedHub ? 'RR' : isRoyalHub ? 'R' : isStaticBrecilienNode(id) ? 'BRECILIEN' : undefined}
-                className={`rnode ${meta.role} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''} ${multi.has(id) ? 'multi' : ''}`}
+                className={`rnode ${meta.role} ${isSelected ? 'sel' : ''} ${isHighlighted ? 'hi' : ''} ${isHome ? 'home' : ''} ${isCurrent ? 'cur' : ''} ${isOnRoute ? 'on-route' : ''} ${multi.has(id) ? 'multi' : ''} ${findDimmed(id) ? 'find-dim' : ''}`}
                 transform={`translate(${p.x},${p.y})`}
                 onPointerEnter={() => { onHoverConn(null); onHoverNode(isStaticBrecilienNode(id) ? id : rid); }}
                 onPointerLeave={() => onHoverNode(null)}
@@ -956,6 +970,7 @@ export function RoadGraph({
                     vectorEffect="non-scaling-stroke"
                   />
                 )}
+                {matches && <circle className="find-ring" r={rMap * 1.75} />}
                 {isHome && <HomeRing r={rMap * 2.4} width={rMap * 0.38} opacity={1} />}
                 {meta.role === 'hub' ? (
                   <>
@@ -1099,6 +1114,12 @@ export function RoadGraph({
                     <line x1={-rMap * 0.22} y1={rMap * 0.16} x2={rMap * 0.14} y2={rMap * 0.16} stroke="#14161a" strokeWidth={1.1} vectorEffect="non-scaling-stroke" />
                   </g>
                 )}
+                {matches && (
+                  <g className="find-badge" transform={`translate(${rMap * 1.15},${rMap * 1.15})`}>
+                    <circle r={rMap * 0.85} />
+                    <text textAnchor="middle" dominantBaseline="central" fontSize={rMap * 1.15}>{matches}</text>
+                  </g>
+                )}
               </g>
             );
           })}
@@ -1108,7 +1129,7 @@ export function RoadGraph({
       {/* Screen-space collision-free radial label layer (exact 1:1 px match with collision checks) */}
       <svg className="label-overlay" width={px.w} height={px.h} aria-hidden="true">
         {placedLabels.map((lbl) => lbl.leader && (
-          <line key={`leader-${lbl.id}`} className="label-leader" x1={lbl.leader.x1} y1={lbl.leader.y1} x2={lbl.leader.x2} y2={lbl.leader.y2} />
+          <line key={`leader-${lbl.id}`} className={`label-leader ${findDimmed(lbl.id) ? 'find-dim' : ''}`} x1={lbl.leader.x1} y1={lbl.leader.y1} x2={lbl.leader.x2} y2={lbl.leader.y2} />
         ))}
         {placedLabels.map((lbl) => (
           <text
@@ -1119,7 +1140,7 @@ export function RoadGraph({
             y={lbl.sy}
             textAnchor={lbl.anchor}
             fontSize={lbl.fontSizePx}
-            className={`node-label ${lbl.id === selected?.id ? 'sel' : ''} ${graph.roles.get(lbl.id) === 'hub' ? 'hub' : 'exit'}`}
+            className={`node-label ${lbl.id === selected?.id ? 'sel' : ''} ${graph.roles.get(lbl.id) === 'hub' ? 'hub' : 'exit'} ${findDimmed(lbl.id) ? 'find-dim' : ''}`}
           >
             {lbl.twoLine ? (
               <>
@@ -1550,6 +1571,14 @@ export function RoadGraph({
           <span>{route[0].zone.name} → {route[route.length - 1].zone.name}</span>
           <small className="muted">{t('jumpsShort', { n: route.length - 1 })}</small>
           {onClearRoute && <button onClick={onClearRoute} title={t('clearRouteTip')} aria-label={t('clearRouteTip')}>✕</button>}
+        </div>
+      )}
+
+      {findLabel && (
+        <div className="route-pill find-pill">
+          <span className="route-pill-dot" />
+          <span className="find-pill-text" title={findLabel}>{findLabel}</span>
+          {onClearFind && <button onClick={onClearFind} title={t('findClear')} aria-label={t('findClear')}>✕</button>}
         </div>
       )}
 
